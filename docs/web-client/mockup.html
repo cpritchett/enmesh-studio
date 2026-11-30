@@ -491,7 +491,8 @@
         font-size: 12px;
         font-weight: 700;
       }
-      .field input {
+      .field input,
+      .field select {
         background: #0e1c1e;
         border: 1px solid #3a5553;
         border-radius: 9px;
@@ -502,6 +503,35 @@
       }
       .field input[readonly] {
         color: #9db4ad;
+      }
+      .profilegrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 16px;
+      }
+      .profilehint {
+        font-size: 12px;
+        color: #9db8ad;
+        line-height: 1.55;
+      }
+      .boardrow {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .boardrow input {
+        flex: 1;
+        min-width: 0;
+        background: #0e1c1e;
+        border: 1px solid #3a5553;
+        border-radius: 9px;
+        color: #dce9e3;
+        padding: 12px;
+      }
+      @media (max-width: 680px) {
+        .profilegrid {
+          grid-template-columns: 1fr;
+        }
       }
       .toast {
         position: fixed;
@@ -1096,6 +1126,88 @@
         <section id="settings" class="settings hidden">
           <article class="card">
             <div class="cardhead">
+              <h2>Create a printer profile</h2>
+              <span class="sample">Offline concept</span>
+            </div>
+            <div class="cardbody">
+              <p class="profilehint">
+                Name a printer, choose its connection, and link a slicer preset.
+                Material systems and controller boards can be added when known.
+              </p>
+              <div class="profilegrid">
+                <div class="field">
+                  <label for="customName">Printer name</label
+                  ><input id="customName" value="Workshop printer" />
+                </div>
+                <div class="field">
+                  <label for="customProtocol">Connection</label
+                  ><select id="customProtocol">
+                    <option>Moonraker</option>
+                    <option>Bambu LAN</option>
+                    <option>Manual file transfer</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="presetRef">OrcaSlicer machine preset</label
+                  ><input id="presetRef" value="My printer / 0.4 mm" />
+                </div>
+                <div class="field">
+                  <label for="materialSystem">Material system</label
+                  ><select id="materialSystem">
+                    <option value="unknown">Unknown</option>
+                    <option value="none">Single spool</option>
+                    <option value="feeder">Feeder or MMU</option>
+                  </select>
+                </div>
+                <div class="field hidden" id="gateField">
+                  <label for="feederName">Material unit profile</label><input id="feederName" placeholder="Optional profile name" />
+                  <label for="gateCount">Declared gate count</label
+                  ><input
+                    id="gateCount"
+                    type="number"
+                    min="1"
+                    placeholder="Unknown"
+                    value="4"
+                  />
+                </div>
+                <div class="field">
+                  <label for="controllerStatus">Controller information</label
+                  ><select id="controllerStatus">
+                    <option value="unknown">Unknown or hidden</option>
+                    <option value="known">List known boards</option>
+                  </select>
+                </div>
+              </div>
+              <div id="boardFields" class="hidden">
+                <label for="board0" class="profilehint"
+                  >Controller boards</label
+                >
+                <div id="boardRows">
+                  <div class="boardrow">
+                    <input
+                      id="board0"
+                      value="mcu"
+                      aria-label="Controller board name"
+                    />
+                  </div>
+                </div>
+                <button class="secondary" id="addBoard" type="button">
+                  Add controller board
+                </button>
+              </div>
+              <div class="actions">
+                <button class="primary" id="saveCustomProfile" type="button">
+                  Preview profile
+                </button>
+              </div>
+              <p id="customProfilePreview" class="statusline" role="status">
+                This profile has no qualified printer actions. Example data
+                stays in this tab.
+              </p>
+            </div>
+          </article>
+          <article class="card">
+            <div class="cardhead">
               <h2>Printer connection</h2>
               <span class="sample">Concept fields</span>
             </div>
@@ -1220,6 +1332,74 @@
         say("Sample connection status. No network request was sent.");
       document.getElementById("testPrintbuddy").onclick = () =>
         say("Sample handoff status. No network request was sent.");
+      document.getElementById("materialSystem").onchange = (event) => {
+        document
+          .getElementById("gateField")
+          .classList.toggle("hidden", event.target.value !== "feeder");
+      };
+      document.getElementById("controllerStatus").onchange = (event) => {
+        document
+          .getElementById("boardFields")
+          .classList.toggle("hidden", event.target.value !== "known");
+      };
+      document.getElementById("addBoard").onclick = () => {
+        const row = document.createElement("div");
+        row.className = "boardrow";
+        const field = document.createElement("input");
+        field.setAttribute("aria-label", "Controller board name");
+        field.placeholder = "Board name";
+        row.append(field);
+        document.getElementById("boardRows").append(row);
+        field.focus();
+      };
+      document.getElementById("saveCustomProfile").onclick = () => {
+        const name = document.getElementById("customName").value.trim();
+        const preset = document.getElementById("presetRef").value.trim();
+        if (!name || !preset) {
+          document.getElementById("customProfilePreview").textContent =
+            "Enter a printer name and OrcaSlicer preset.";
+          return;
+        }
+        const protocol = document.getElementById("customProtocol").value;
+        const material = document.getElementById("materialSystem").value;
+        const gateInput = document.getElementById("gateCount").value.trim();
+        const gateNumber = Number(gateInput);
+        const feederName = document.getElementById("feederName").value.trim() || "Feeder";
+        if (
+          material === "feeder" && gateInput &&
+          (!Number.isSafeInteger(gateNumber) || gateNumber < 1)
+        ) {
+          document.getElementById("customProfilePreview").textContent =
+            "Enter a positive whole number or leave the gate count unknown.";
+          return;
+        }
+        const materialText =
+          material === "feeder"
+            ? feederName + (gateInput ? " · " + gateNumber + " gates" : " · gate count unknown")
+            : material === "none"
+              ? "single spool"
+              : "material system unknown";
+        const boards =
+          document.getElementById("controllerStatus").value === "known"
+            ? [...document.querySelectorAll("#boardRows input")]
+                .map((field) => field.value.trim())
+                .filter(Boolean)
+            : [];
+        const controllerText = boards.length
+          ? boards.join(", ")
+          : "controller unknown or hidden";
+        document.getElementById("customProfilePreview").textContent =
+          name +
+          " · " +
+          protocol +
+          " · " +
+          preset +
+          " · " +
+          materialText +
+          " · " +
+          controllerText +
+          ". Preview only. Direct actions need qualification.";
+      };
       const printerSamples = {
         s1: {
           name: "Kobra S1",

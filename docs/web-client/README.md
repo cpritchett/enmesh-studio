@@ -1,6 +1,6 @@
 # Print Workbench
 
-Print Workbench is a proposed self-hosted web client for taking a model from preparation through printing. One owner can use the complete workflow from a phone or desktop. The first targets are the Rinkhals Kobra S1 with one ACE Pro, the Klipper Voron S0, and the Bambu A1 mini in LAN mode.
+Print Workbench is a proposed self-hosted web client for taking a model from preparation through printing. One owner can use the complete workflow from a phone or desktop. Owners define their own printer, controller and material configurations. Initial physical testing uses the Rinkhals Kobra S1 with one ACE Pro, the Klipper Voron S0, and the Bambu A1 mini in LAN mode.
 
 FreeCAD prepares geometry and OrcaSlicer generates the printer file. The owner can also bring an existing slice. After review, the owner can download the file, use a qualified direct printer connection, or hand it to Printbuddy. An optional assistant uses the same application services as the web client. Model preparation and slicing work with the printer offline and the assistant disabled.
 
@@ -34,7 +34,9 @@ A profile set identifies the machine, nozzle, plate, process, filament and expec
 
 Run FreeCAD and OrcaSlicer in a separate worker with per-job directories, bounded resources, and no printer credentials. Accept a slice only if the expected output exists and matches the selected plate and format. Failed or canceled jobs retain their diagnostics. A retry creates a new attempt. Only a complete output becomes available for delivery.
 
-## Printer support and review
+## Hardware profiles and printer support
+
+The printer record combines a slicer preset, a protocol adapter, optional controller boards, and material feeds. Use their individual capabilities for review and control. Add another machine through a new profile when its protocol and material drivers already exist. The three examples below define initial hardware acceptance. [Hardware profile design](hardware-profiles.md) · [Source and license review](profile-reuse.md)
 
 Each protocol adapter reports connection health, observed capabilities, observation time, and material sources. It also advertises individually qualified actions. Track read, upload, start, pause, resume and cancel separately. A working status connection alone establishes the read capability.
 
@@ -89,6 +91,7 @@ Apply the same validation and capability rules to web and assistant requests. Re
 | Increment | Evidence required |
 | --- | --- |
 | Offline preparation and slicing | With the provider, printer and Printbuddy disconnected, prepare a FreeCAD part, slice it for the S1, and download the reviewed result. Inspect a failed slice and retry. Refresh the browser during a slice and recover the result. |
+| Custom hardware profiles | Import and export an owner-defined configuration. Exercise additional board and material counts with fixtures. Confirm that an unknown driver or copied profile cannot grant direct controls. |
 | Profile and format coverage | Slice the same simple part separately for all three machines. Inspect each output's target, bounds, plate and startup commands. Preserve supported multi-material assignments or reject the import explicitly. |
 | File and device review | Exercise a T0-only file with four header profiles, a two-tool file, a multi-plate file, and an unsupported macro. Compare a fresh and disconnected snapshot on each physical printer. Test an empty ACE gate with retained metadata. |
 | Standalone operation | Use a fake device to test collisions, repeated clicks, wrong plate, changed map, lost responses and restart recovery. Then witness an approved upload, remote verification and separate start on each supported device. Exercise pause, resume and cancel on a supervised test job before advertising each control. Record firmware and artifact hash. |
@@ -96,7 +99,7 @@ Apply the same validation and capability rules to web and assistant requests. Re
 | Optional integrations | Exercise the model tools with a fake provider, malformed arguments and a disallowed start attempt. Stage a file in a test Printbuddy library, compare its hash, and make sure that the queue stays unchanged. Test duplicate selection and interrupted upload. |
 | Browser workflow | At desktop and phone widths, cover source preparation, slice status, review, both destinations and separate start. Exercise keyboard navigation, unsupported controls and recovery after disconnect. |
 
-Perform first hardware trials as supervised qualification runs. Record the artifact, intended action and operator approval before executing each trial. Publish a capability to the normal interface only after its trial passes. Record fixture results separately from hardware results. Each physical capability needs evidence for the specific printer, firmware, profile and format. A first usable milestone is one offline S1 model-to-slice workflow and one supervised single-material direct print. The three-printer and ACE requirements remain part of the product scope.
+Perform first hardware trials as supervised qualification runs. Record the artifact, intended action and operator approval before executing each trial. Publish a capability to the normal interface only after its trial passes. Record fixture results separately from hardware results. Each physical capability needs evidence for the specific printer, firmware, profile and format. A first usable milestone is one offline S1 model-to-slice workflow and one supervised single-material direct print. The three local printers and single-unit ACE Pro define the first hardware test set. Other machines can reuse the same profile format.
 
 ## Implementation work for subagents
 
@@ -104,7 +107,7 @@ Perform first hardware trials as supervised qualification runs. Record the artif
 | --- | --- | --- |
 | Job and operation contracts | Core agent defines source revisions, profile snapshots, slice attempts, review records and approval state. | Recover interrupted attempts and reject stale or repeated approvals. |
 | Geometry and slicer worker | Worker agent adapts FreeCAD export and Orca execution after the job contract lands. | Run a real sample through both programs. Compare selected geometry, target metadata and output manifest. |
-| Profiles and adapters | Assign Moonraker and Bambu LAN to separate agents. Give the S1 extension its own fixtures and ACE tests. | Run shared observation and control contract tests, plus per-printer file and profile fixtures. |
+| Profiles and adapters | Publish the shared profile, board and material contracts first. Assign Moonraker and Bambu LAN separately. Give the Rinkhals material driver its own fixtures and ACE tests. | Run shared observation and control contract tests, plus per-printer file and profile fixtures. |
 | Responsive web client | Interface agent works against the published contracts. | Exercise model-to-print and pre-sliced paths on phone and desktop with the other integrations disconnected. |
 | Agent harness and Printbuddy | Give the tool registry and library connector separate owners after job and operation contracts land. | Use a fake provider and test library. Test permission boundaries, ambiguous outcomes and file identity. |
 

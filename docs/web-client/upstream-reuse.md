@@ -2,6 +2,8 @@
 
 This plan starts from upstream v0.3.0. The fork keeps model preparation, slicing, job review, and printer operation as core workflows. A web client replaces the Hermes chat interface. The fork adds adapters for generic Moonraker printers and Bambu LAN. Each new printer path requires its own profile and physical acceptance. [Source at the audited commit](https://github.com/PermissionWest9850/hermes-kobra-s1/tree/0321199592097fb739c2672a38d7bfb6d3b24e7c) · [Third-party notices](../../THIRD_PARTY_NOTICES.md) · [Fork license](../../LICENSE)
 
+For printer protocols, feeder drivers, slicer presets and controller inventory, see the [GitHub reuse decisions](profile-reuse.md).
+
 ## File-level disposition
 
 | Upstream path | Decision | Reason and action |
