@@ -61,6 +61,10 @@ The report identifies the source file, selected profile, generated artifact, and
 
 A failed export or slice remains visible in its job record. Retry a transient failure with the saved source and preset snapshots. For a changed model or preset, submit a new job. The first milestone stops at a downloadable reviewed file. Future printer and material integrations will use separate hardware tests.
 
+## Planned browser assistant
+
+The next milestone starts with a description of the part. The assistant will ask for missing dimensions, show a model preview, and let you revise the part before slicing. External agent access through MCP is a later phase. [Planned workflow and acceptance test](docs/design.md#next-milestone-design-a-part-in-the-browser)
+
 ## Development and credit
 
 Read the [design and milestone scope](docs/design.md). Run the focused tests with `python3 -m unittest discover -s tests`. See [contribution instructions](CONTRIBUTING.md) and the [AI use policy](AI_POLICY.md) before opening a pull request. The inherited code and its author retain the MIT notice in [LICENSE](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md) list external tools and the material this fork derives from the upstream project.
