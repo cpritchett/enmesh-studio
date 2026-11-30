@@ -1,4 +1,4 @@
-This fork is scoping Print Workbench, a mobile and desktop client for Kobra S1, Voron S0, and Bambu A1 mini job review. [Read the design and view the mockups](docs/web-client/README.md).
+This fork designs Print Workbench, a mobile and desktop client for preparing models, slicing for a selected printer, and running a job directly or handing it to Printbuddy. Targets include the Kobra S1, Voron S0, and Bambu A1 mini. [Read the design and view the mockups](docs/web-client/README.md).
 
 <p align="center">
   <img src="assets/hermes-kobra-s1-hero.png" alt="Hermes + Anycubic Kobra S1 workflow" width="100%">

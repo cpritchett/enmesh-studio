@@ -702,6 +702,79 @@
         padding: 9px 12px;
         margin: 0 0 15px;
       }
+      .prepgrid,
+      .deliverygrid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .prepgrid > div,
+      .deliverychoice {
+        min-width: 0;
+        border: 1px solid #34504a;
+        background: #1a3030;
+        border-radius: 10px;
+        padding: 13px;
+      }
+      .preplabel {
+        display: block;
+        color: #9ebdb3;
+        font-size: 11px;
+        margin-bottom: 8px;
+      }
+      .prepgrid strong,
+      .prepgrid small {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+      .prepgrid strong {
+        font-size: 13px;
+      }
+      .prepgrid small,
+      .deliverychoice small {
+        color: #9db4ad;
+        font-size: 11px;
+        line-height: 1.5;
+        margin-top: 6px;
+      }
+      .prepfooter {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 15px;
+      }
+      .prepfooter span {
+        color: #bcebd0;
+        font-size: 12px;
+      }
+      .deliverygrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .deliverychoice strong {
+        font-size: 13px;
+      }
+      .deliverychoice p {
+        color: #a9c2ba;
+        font-size: 12px;
+        line-height: 1.5;
+        min-height: 56px;
+      }
+      .deliveryactions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .deliveryactions button,
+      .deliverychoice > button {
+        min-height: 37px;
+        padding: 8px 10px;
+        font-size: 11px;
+      }
+      button:disabled {
+        opacity: 0.48;
+        cursor: not-allowed;
+      }
       .slot-single {
         display: flex;
         gap: 14px;
@@ -716,6 +789,22 @@
         line-height: 1.5;
       }
       @media (max-width: 680px) {
+        .prepgrid {
+          grid-template-columns: 1fr 1fr;
+        }
+        .prepgrid > div:last-child {
+          grid-column: 1 / -1;
+        }
+        .deliverygrid {
+          grid-template-columns: 1fr;
+        }
+        .deliverychoice p {
+          min-height: auto;
+        }
+        .prepfooter {
+          align-items: stretch;
+          flex-direction: column;
+        }
         .selector {
           align-items: stretch;
         }
@@ -753,7 +842,7 @@
         <div class="top">
           <div>
             <div class="eyebrow" id="eyebrow">Sample workspace</div>
-            <h1 id="title">Review a print</h1>
+            <h1 id="title">Prepare a print</h1>
           </div>
           <div class="right">
             <span class="chip"><span class="dot"></span>Sample connection</span>
@@ -777,8 +866,44 @@
           <div class="stack">
             <article class="card">
               <div class="cardhead">
-                <h2>Job review</h2>
-                <span class="sample">Sample file</span>
+                <h2>Prepare and slice</h2>
+                <span class="sample">Sample workflow</span>
+              </div>
+              <div class="cardbody">
+                <div class="prepgrid">
+                  <div>
+                    <span class="preplabel">Source model</span
+                    ><strong id="sourceModel">bracket.FCStd</strong
+                    ><small>FreeCAD project</small>
+                  </div>
+                  <div>
+                    <span class="preplabel">Target profile</span
+                    ><strong id="sliceProfile">Kobra S1 · 0.4 mm</strong
+                    ><small id="profileDetail">Textured PEI · PETG</small>
+                  </div>
+                  <div>
+                    <span class="preplabel">Slicer</span
+                    ><strong>OrcaSlicer</strong><small>Headless worker</small>
+                  </div>
+                </div>
+                <div class="prepfooter">
+                  <span id="sliceStatus" role="status"
+                    >Sample artifact ready for review</span
+                  >
+                  <button class="primary" id="sliceSample">
+                    Slice sample model
+                  </button>
+                </div>
+                <p class="note">
+                  The sample only shows how a FreeCAD model becomes a
+                  printer-specific file. No slicer runs in this preview.
+                </p>
+              </div>
+            </article>
+            <article class="card">
+              <div class="cardhead">
+                <h2>Review sliced output</h2>
+                <span class="sample" id="artifactLabel">Sample artifact</span>
               </div>
               <div class="cardbody">
                 <div class="jobtop">
@@ -819,12 +944,11 @@
                 </div>
                 <div class="actions">
                   <button class="primary" id="saveReport">Save review</button
-                  ><button class="secondary" id="stage">
-                    Stage in Printbuddy</button
                   ><button class="secondary" id="inspect">Inspect file</button>
                 </div>
                 <p class="note">
-                  Staging copies the reviewed file to the Printbuddy library.
+                  A new target or slice clears the saved review and delivery
+                  choice.
                 </p>
               </div>
             </article>
@@ -854,6 +978,50 @@
                     <span class="slotnum">SLOT 04</span>
                     <div class="slotcolor gray"></div>
                     <strong>Gray PLA</strong><em>Loaded</em>
+                  </div>
+                </div>
+              </div>
+            </article>
+            <article class="card">
+              <div class="cardhead">
+                <h2>Deliver the reviewed file</h2>
+                <span class="sample">Two paths</span>
+              </div>
+              <div class="cardbody">
+                <div class="deliverygrid">
+                  <div class="deliverychoice">
+                    <strong>Direct to printer</strong>
+                    <p>
+                      Transfer the file, read the printer file list to verify
+                      it, then request separate approval to start.
+                    </p>
+                    <div class="deliveryactions">
+                      <button class="secondary" id="directTransfer" disabled>
+                        Transfer file
+                      </button>
+                      <button class="secondary" id="directVerify" disabled>
+                        Verify upload
+                      </button>
+                      <button class="secondary" id="directStart" disabled>
+                        Start print
+                      </button>
+                    </div>
+                    <small id="directReason"
+                      >This sample has no qualified direct delivery.</small
+                    >
+                  </div>
+                  <div class="deliverychoice">
+                    <strong>Printbuddy library</strong>
+                    <p>
+                      Stage the reviewed artifact in Printbuddy. Select it there
+                      when you want to queue it.
+                    </p>
+                    <button class="secondary" id="stage" disabled>
+                      Stage in Printbuddy
+                    </button>
+                    <small id="handoffStatus"
+                      >Save this review before staging.</small
+                    >
                   </div>
                 </div>
               </div>
@@ -893,7 +1061,8 @@
                   ><strong class="ok">Matches job</strong>
                 </div>
                 <div class="line">
-                  <span>Print start</span><strong>Outside this workflow</strong>
+                  <span>Direct delivery</span
+                  ><strong class="attention">Needs physical test</strong>
                 </div>
               </div>
             </article>
@@ -1027,7 +1196,7 @@
         for (const id of ["workbench", "settings"])
           document.getElementById(id).classList.toggle("hidden", id !== view);
         document.getElementById("title").textContent =
-          view === "workbench" ? "Review a print" : "Connections";
+          view === "workbench" ? "Prepare a print" : "Connections";
         document
           .querySelectorAll("[data-view]")
           .forEach((x) =>
@@ -1038,8 +1207,12 @@
       document
         .querySelectorAll("[data-view]")
         .forEach((x) => (x.onclick = () => show(x.dataset.view)));
-      document.getElementById("stage").onclick = () =>
+      document.getElementById("stage").onclick = () => {
+        if (!reviewSaved) return;
+        document.getElementById("handoffStatus").textContent =
+          "Sample library receipt for the selected job.";
         say("Sample handoff only. No file was uploaded.");
+      };
       document.getElementById("inspect").onclick = () =>
         say("Sample file report: T0 and T1 found. Slots 1 and 3 match.");
       document.getElementById("assistantOpen").onclick = () => show("settings");
@@ -1055,6 +1228,11 @@
           capability: "4 ACE Pro slots available for review",
           job: "Two-color bracket",
           file: "bracket-red-white.gcode",
+          model: "bracket.FCStd",
+          profile: "Kobra S1 · 0.4 mm",
+          profileDetail: "Textured PEI · PETG",
+          directReason:
+            "Physical multicolor transfer and start need qualification.",
           tools: "2 tools found",
           meta: "<span>0.4 mm nozzle</span><span>PETG</span><span>Estimated 1h 42m</span>",
           flow: '<div class="flowhead"><b>Tool and slot review</b><span class="warn">Review before printing</span></div><div class="maprow"><span class="tool">T0</span><span><i class="swatch white"></i>White PETG</span><span class="arrow">→</span><span>ACE slot 1</span></div><div class="maprow"><span class="tool">T1</span><span><i class="swatch red"></i>Red PETG</span><span class="arrow">→</span><span>ACE slot 3</span></div>',
@@ -1064,7 +1242,7 @@
           status:
             '<span class="muted">Connection</span><span>Rinkhals / Moonraker</span><span class="muted">Printer</span><span>Ready</span><span class="muted">ACE</span><span>1 unit · 4 slots</span><span class="muted">Next action</span><span class="state">Review slot map</span>',
           report:
-            '<div class="line"><span>G-code tools</span><strong class="ok">T0 and T1 found</strong></div><div class="line"><span>Assigned slots</span><strong class="ok">1 and 3 loaded</strong></div><div class="line"><span>Color match</span><strong class="ok">Matches job</strong></div><div class="line"><span>Print start</span><strong>Outside this workflow</strong></div>',
+            '<div class="line"><span>G-code tools</span><strong class="ok">T0 and T1 found</strong></div><div class="line"><span>Assigned slots</span><strong class="ok">1 and 3 loaded</strong></div><div class="line"><span>Color match</span><strong class="ok">Matches job</strong></div><div class="line"><span>Direct delivery</span><strong class="attention">Needs physical test</strong></div>',
           compat:
             "Both tools map to loaded PETG. Physical color changes on this Rinkhals setup still need a print test.",
         },
@@ -1075,6 +1253,11 @@
           capability: "Single extruder · owner-entered spool",
           job: "Cable clip",
           file: "cable-clip.gcode",
+          model: "cable-clip.FCStd",
+          profile: "Voron S0 · 0.4 mm",
+          profileDetail: "PLA · owner profile",
+          directReason:
+            "Offline Voron demonstration. Save the review to try each step.",
           tools: "1 tool found",
           meta: "<span>0.4 mm nozzle</span><span>PLA</span><span>Estimated 24m</span>",
           flow: '<div class="flowhead"><b>Tool and material review</b><span class="warn">Review before printing</span></div><div class="maprow"><span class="tool">T0</span><span><i class="swatch gray"></i>Gray PLA</span><span class="arrow">→</span><span>Manual spool</span></div>',
@@ -1084,7 +1267,7 @@
           status:
             '<span class="muted">Connection</span><span>Klipper / Moonraker</span><span class="muted">Printer</span><span>Ready</span><span class="muted">Material</span><span>Owner-entered spool</span><span class="muted">Next action</span><span class="state">Check physical spool</span>',
           report:
-            '<div class="line"><span>G-code tools</span><strong class="ok">T0 found</strong></div><div class="line"><span>Material</span><strong class="attention">Confirm on printer</strong></div><div class="line"><span>Multi-material</span><strong>Unavailable</strong></div><div class="line"><span>Print start</span><strong>Outside this workflow</strong></div>',
+            '<div class="line"><span>G-code tools</span><strong class="ok">T0 found</strong></div><div class="line"><span>Material</span><strong class="attention">Confirm on printer</strong></div><div class="line"><span>Multi-material</span><strong>Unavailable</strong></div><div class="line"><span>Direct delivery</span><strong class="attention">Needs physical test</strong></div>',
           compat:
             "The file uses one extruder. Compare the spool on the printer with the owner-entered material.",
         },
@@ -1095,6 +1278,10 @@
           capability: "LAN printer · spool state unknown",
           job: "Cable clip",
           file: "cable-clip.3mf",
+          model: "cable-clip.FCStd",
+          profile: "Bambu A1 mini · 0.4 mm",
+          profileDetail: "PLA · LAN profile",
+          directReason: "LAN transfer and start need a live A1 mini test.",
           tools: "1 tool found",
           meta: "<span>0.4 mm nozzle</span><span>PLA</span><span>Estimated 31m</span>",
           flow: '<div class="flowhead"><b>Tool and material review</b><span class="warn">Review before printing</span></div><div class="maprow"><span class="tool">T0</span><span><i class="swatch gray"></i>Gray PLA</span><span class="arrow">→</span><span>Spool unknown</span></div>',
@@ -1104,14 +1291,53 @@
           status:
             '<span class="muted">Connection</span><span>Bambu LAN</span><span class="muted">Printer</span><span>Ready</span><span class="muted">Material state</span><span>Unknown</span><span class="muted">Next action</span><span class="state">Confirm material</span>',
           report:
-            '<div class="line"><span>Project tools</span><strong class="ok">T0 found</strong></div><div class="line"><span>Material</span><strong class="attention">Confirm on printer</strong></div><div class="line"><span>Multi-material</span><strong>Not assumed</strong></div><div class="line"><span>Print start</span><strong>Outside this workflow</strong></div>',
+            '<div class="line"><span>Project tools</span><strong class="ok">T0 found</strong></div><div class="line"><span>Material</span><strong class="attention">Confirm on printer</strong></div><div class="line"><span>Multi-material</span><strong>Not assumed</strong></div><div class="line"><span>Direct delivery</span><strong class="attention">Needs physical test</strong></div>',
           compat:
             "The file calls for gray PLA. The sample LAN report does not identify the loaded spool.",
         },
       };
+      let artifactReady = false;
+      let reviewSaved = false;
+      let transferDone = false;
+      let remoteVerified = false;
+      let awaitingStartApproval = false;
+      let demoStarted = false;
+      function updateDirectControls() {
+        const isVoron =
+          document.getElementById("printerSelect").value === "voron";
+        document.getElementById("directTransfer").disabled =
+          !isVoron || !artifactReady || !reviewSaved || transferDone;
+        document.getElementById("directVerify").disabled =
+          !isVoron || !transferDone || remoteVerified;
+        document.getElementById("directStart").disabled =
+          !isVoron || !remoteVerified || demoStarted;
+      }
+      function resetDirect(p) {
+        transferDone = false;
+        remoteVerified = false;
+        awaitingStartApproval = false;
+        demoStarted = false;
+        document.getElementById("directStart").textContent = "Start print";
+        document.getElementById("directReason").textContent = p.directReason;
+        updateDirectControls();
+      }
       function selectPrinter(key) {
         const p = printerSamples[key];
         if (!p) return;
+        artifactReady = false;
+        reviewSaved = false;
+        document.getElementById("sliceStatus").textContent =
+          "Target changed. Slice this sample for " + p.name + ".";
+        document.getElementById("artifactLabel").textContent =
+          "Example output, pending new slice";
+        document.getElementById("handoffStatus").textContent =
+          "Save this review before staging.";
+        document.getElementById("saveReport").disabled = true;
+        document.getElementById("stage").disabled = true;
+        document.getElementById("sourceModel").textContent = p.model;
+        document.getElementById("sliceProfile").textContent = p.profile;
+        document.getElementById("profileDetail").textContent = p.profileDetail;
+        resetDirect(p);
         document.getElementById("eyebrow").textContent =
           p.name + " / sample workspace";
         document.getElementById("capability").textContent = p.capability;
@@ -1137,11 +1363,68 @@
         document.getElementById("printerAddress").value = p.address;
         document.getElementById("connectionType").value = p.connection;
       }
-      document.getElementById("saveReport").onclick = () =>
+      document.getElementById("sliceSample").onclick = () => {
+        const p =
+          printerSamples[document.getElementById("printerSelect").value];
+        artifactReady = true;
+        reviewSaved = false;
+        document.getElementById("sliceStatus").textContent =
+          "Sample slice complete for " + p.name + ".";
+        document.getElementById("artifactLabel").textContent =
+          "Sample sliced artifact";
+        document.getElementById("saveReport").disabled = false;
+        document.getElementById("stage").disabled = true;
+        document.getElementById("handoffStatus").textContent =
+          "Save this review before staging.";
+        resetDirect(p);
+        say("Preview only. A printer-specific artifact is ready for review.");
+      };
+      document.getElementById("saveReport").onclick = () => {
+        if (!artifactReady) return;
+        reviewSaved = true;
+        document.getElementById("stage").disabled = false;
+        document.getElementById("handoffStatus").textContent =
+          "Review saved for this sample job.";
+        updateDirectControls();
         say(
           "Preview only. A saved review records the file, printer and findings.",
         );
+      };
+      document.getElementById("directTransfer").onclick = () => {
+        if (document.getElementById("directTransfer").disabled) return;
+        transferDone = true;
+        document.getElementById("directReason").textContent =
+          "Offline transfer simulated. Read the remote file list next.";
+        updateDirectControls();
+        say("Sample transfer complete. No printer was contacted.");
+      };
+      document.getElementById("directVerify").onclick = () => {
+        if (document.getElementById("directVerify").disabled) return;
+        remoteVerified = true;
+        document.getElementById("directReason").textContent =
+          "Sample remote filename and file hash match. Start needs separate approval.";
+        updateDirectControls();
+        say("Sample remote verification complete. No printer was contacted.");
+      };
+      document.getElementById("directStart").onclick = () => {
+        if (document.getElementById("directStart").disabled) return;
+        if (!awaitingStartApproval) {
+          awaitingStartApproval = true;
+          document.getElementById("directStart").textContent =
+            "Confirm simulated start";
+          document.getElementById("directReason").textContent =
+            "Separate approval required to start this sample Voron job.";
+          return;
+        }
+        demoStarted = true;
+        document.getElementById("directReason").textContent =
+          "Offline demonstration complete. No printer was contacted.";
+        updateDirectControls();
+        say("Sample start recorded. No printer was contacted.");
+      };
       selectPrinter("s1");
+      document.getElementById("sliceSample").click();
+      toast.classList.add("hidden");
       document
         .getElementById("printerSelect")
         .addEventListener("change", (e) => selectPrinter(e.target.value));

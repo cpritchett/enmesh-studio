@@ -1,91 +1,111 @@
 # Print Workbench
 
-Print Workbench is a proposed self-hosted web client for reviewing a sliced job against a specific printer. It serves one owner on a phone or desktop. The first release targets the Kobra S1 with Rinkhals, the Klipper Voron S0, and the Bambu A1 mini in LAN mode.
+Print Workbench is a proposed self-hosted web client for taking a model from preparation through printing. One owner can use the complete workflow from a phone or desktop. The first targets are the Rinkhals Kobra S1 with one ACE Pro, the Klipper Voron S0, and the Bambu A1 mini in LAN mode.
 
-An owner can inspect files, compare filament requirements, and save a review without connecting a model provider. An optional assistant can explain a report or prepare an action for the owner to review. The proposed Printbuddy integration uses its existing library API.
+FreeCAD prepares geometry and OrcaSlicer generates the printer file. The owner can also bring an existing slice. After review, the owner can download the file, use a qualified direct printer connection, or hand it to Printbuddy. An optional assistant uses the same application services as the web client. Model preparation and slicing work with the printer offline and the assistant disabled.
 
-[Interactive sample](mockup.html) · [Upstream reuse audit](upstream-reuse.md) · [Desktop preview](desktop.png) · [Phone preview](mobile.png) · [Provider configuration preview](connections.png)
+This document describes the fork design. The interactive examples use sample data. [Interactive sample](mockup.html) · [Desktop preview](desktop.png) · [Phone preview](mobile.png) · [Connection settings](connections.png) · [Upstream reuse audit](upstream-reuse.md)
 
-## The first job
+## A job from model to print
 
-1. Select a printer. Show the connection type, last successful observation, and current capabilities.
-2. Import a sliced G-code or supported sliced 3MF file. Retain the original bytes and their hash.
-3. For a multi-plate file, select a plate. Show its target machine, nozzle, required tools, and available filament metadata.
-4. Compare the selected plate with the printer. Show each finding with its source and observation time.
-5. If a finding needs explanation, ask the assistant from the report. Keep the job and printer visible.
-6. Save the report. If Printbuddy is configured, offer a separate action to stage the original file in its library.
+1. Open a FreeCAD part or mesh. Choose the bodies, orientation and plate placement. Preview the dimensions in millimeters.
+2. Select a printer and its machine, nozzle, plate, process and filament profiles. For a multicolor project, review the part or region assignments.
+3. Run the slice on the server. The job page shows progress and retains the input, selected profiles, output and history.
+4. Review the selected plate against the printer. Inspect the actual tool changes, startup commands, material sources and any mismatches.
+5. Choose a destination. Download the reviewed file, transfer it to the printer, or stage it in the configured Printbuddy library.
+6. For a direct print, review the transfer result and select Start separately. During printing, the same page shows the active job and available controls.
 
-On mobile, use a single-column job review, reachable printer selection, touch-sized controls, and labeled material swatches. On desktop, show job evidence and printer observations together. Settings and the assistant are secondary views.
+A sliced G-code file or supported sliced 3MF enters at step 4. A phone user can return after slicing and find the result by job name. Closing a tab does not cancel a server job. The desktop view can show the plate and settings alongside the job report.
 
-## Printer adapters
+## Model preparation and slicing
 
-An adapter translates one printer protocol into shared observations. Each printer has its own identity, credentials and last-known state. Bind each review to one printer ID, one file hash, and one plate. Switching printers recomputes the comparison.
+Keep the upstream FreeCAD-to-Orca workflow as the first implementation path. The existing wrapper accepts a FreeCAD document, exports one mesh and slices with one filament. Its machine settings and print history are specific to the S1. The fork generalizes that worker before enabling other printers. [Upstream build implementation](https://github.com/PermissionWest9850/hermes-kobra-s1/blob/0321199592097fb739c2672a38d7bfb6d3b24e7c/scripts/build_print.py)
 
-| Printer | Connection | What the first release can compare |
+| Input | Proposed behavior |
+| --- | --- |
+| FreeCAD document | Retain the editable source. List printable bodies, preview selected geometry and export a derived mesh. Save preparation changes as a revision. |
+| STEP or STL | Import STEP through FreeCAD or use the STL mesh directly. Require explicit units when ambiguous. Show dimensions and placement before slicing. |
+| Unsliced 3MF project | Preserve plates, object identities and supported material assignments. Show incompatible embedded machine settings. If an assignment cannot survive import, identify it and stop before slicing. |
+| Sliced G-code or sliced 3MF | Keep the original bytes. Select a plate when applicable and inspect the executable commands. A change of target requires a new slice from available source geometry. |
+
+The owner can choose an existing model or prepare a simple parameterized part from a supported FreeCAD template. For example, enter a clip width and generate a preview. The server retains the editable model and its parameters. The assistant can propose the same documented operations. Arbitrary model-generated scripts are outside the initial tool set.
+
+A profile set identifies the machine, nozzle, plate, process, filament and expected output format. Store those inputs with the slicer version, source hash, plate, tool assignments and output hash. Refreshing a profile creates a new revision. Existing jobs keep their recorded settings.
+
+Run FreeCAD and OrcaSlicer in a separate worker with per-job directories, bounded resources, and no printer credentials. Accept a slice only if the expected output exists and matches the selected plate and format. Failed or canceled jobs retain their diagnostics. A retry creates a new attempt. Only a complete output becomes available for delivery.
+
+## Printer support and review
+
+Each protocol adapter reports connection health, observed capabilities, observation time, and material sources. It also advertises individually qualified actions. Track read, upload, start, pause, resume and cancel separately. A working status connection alone establishes the read capability.
+
+| Target | Preparation and review | Direct operation to qualify |
 | --- | --- | --- |
-| Kobra S1 with Rinkhals | Moonraker and the Rinkhals extension | Detect a single ACE unit, then read four gates, occupancy, material, color and the current tool-to-gate map. Probe virtual MMU objects when discovery omits them. An empty gate can retain old material metadata. |
-| Voron S0 with Klipper | Operator-configured Moonraker URL and optional authentication | Discover extruders and printer state. Take nozzle and build limits from a verified profile or available configuration. Accept owner-entered spool material when sensors cannot identify it. Discover optional changers separately. |
-| Bambu A1 mini in LAN mode | Per-device LAN address, serial and access code. Use the firmware's local MQTT status interface. | Read available device and filament reports. Show the external spool or AMS lite trays only when supported by the observation. Firmware or LAN permissions can limit fields. Exercise the actual firmware during acceptance. |
+| Kobra S1 with Rinkhals | Start with the upstream S1 profiles. Read four gates from one ACE Pro and the current tool-to-gate map. Probe virtual MMU objects when discovery omits them. An empty gate can retain old material metadata. | Transfer S1 G-code through Moonraker and reconcile the remote file. Qualify single-material operation first. Require an observed physical color change for multicolor acceptance. |
+| Voron S0 with Klipper | Use the owner's machine profile, actual build limits, nozzle and start macros. Read extruder state through Moonraker. Label manually entered spool material. Discover a changer only if present. | Qualify the Voron's G-code dialect, upload path and supported controls independently of the S1. |
+| Bambu A1 mini in LAN mode | Use an A1 mini profile and inspect the selected plate in its sliced package. Use LAN status reports for external spool or AMS lite information when available. | Qualify the package transfer and plate-specific start on the installed firmware with its LAN permissions. Record supported controls individually. |
 
-A capability can be supported, absent, or unknown. A timeout marks historical observations as stale. The core must preserve unknown values for identity, nozzle, material, and slot occupancy. Display the origin of each value as device, file, profile, or owner. Color alone cannot establish a material match. Device-specific raw fields stay in the adapter.
+A review belongs to one artifact hash, plate, profile revision and printer. Identify each finding's source as file, device, profile or owner. Show the age of printer observations. Missing, stale or unrecognized fields stay visible. Color alone cannot establish a material match.
 
-Each adapter implements three read operations: discover capabilities, read a printer snapshot, and report connection health. The snapshot has an observation time and a list of material sources. A material source can represent an external spool, an extruder, or a numbered feeder slot. A missing field stays unknown. The review service consumes this contract without branching on model names. Adding another printer requires an adapter or a compatible existing protocol and a new fixture.
+Inspect actual G-code tool selections, first-layer temperatures, plate settings and startup macros against the target profile. Four filament entries in a header do not establish four-color use. Compare required tools with occupied slots and the observed map. Report unknown macros that can change the result. Changing printers recomputes review and invalidates pending delivery actions.
 
 [Moonraker printer API](https://moonraker.readthedocs.io/en/latest/external_api/printer/) · [Bambu community protocol reference](https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md)
 
-## File review
+## Standalone printer operation
 
-- Read actual tool selections from the selected plate's G-code. Record first use, tool changes, and unsupported commands that can affect the result. A four-profile slicer header alone cannot prove a four-color print.
-- Inspect sliced 3MF packages with bounded archive reads. Preserve plate boundaries and printer dialect. Return “needs review” for unsliced projects, unsupported package layouts, or ambiguous tool-changing macros.
-- Apply the printer's observed map only when available. A single-spool printer can still review a single-tool job. A suggested mapping is a preview. Switching printers preserves the original file and flags an incompatible machine profile. The app never converts a Kobra job into a Bambu or Voron job by changing its target.
-- Report mismatch, unknown, or consistent for each comparison. Only report consistency for fields the tool can establish. A successful review describes the observed inputs at that time.
-- Store the original and report separately. A report records parser version, file hash, printer, plate, snapshot time, required tools and evidence for each finding.
+1. Show the target printer, plate, filename and review findings. Ask the owner to approve the transfer. Detect name collisions before upload.
+2. Upload without starting the printer. Record the remote filename or package ID. Read it back through the adapter and record how its identity was established.
+3. If the transfer result is uncertain, reconcile it before offering Start. A conflicting remote file requires a new destination or an explicit resolution.
+4. Before Start, refresh the printer, active job and material map. Require a separate owner action tied to the verified artifact and plate. Block incompatible jobs and unqualified dispatch paths.
+5. Track actual printer state after Start. Show progress, nozzle and bed temperatures, and completion or fault when reported. Offer pause, resume or cancel only for the identified active job and its supported transitions.
 
-## Server and agent harness
+The server binds each approval to the owner, action, target, artifact and plate. It consumes the approval once. Changing the slice or target invalidates it. When a command times out, read the printer state before offering any retry. After a restart, recover the operation record and reconcile with the device. An upload receipt alone never marks a job as printing.
 
-Use one Python web service, a responsive web frontend, SQLite for metadata, and a mounted directory for artifacts. Run the job inspector as ordinary application code. The UI and assistant call the same report service. Version one can use status polling with an explicit refresh. Keep connection failures local to each printer.
+For one ACE Pro, slot display, logical mapping and physical color changes are separate acceptance results. Record the intended tool order and gate assignments for a known-good S1 job. Enable direct multicolor start only after a supervised qualification demonstrates that the physical changes follow that map. Until then the S1 can still slice, review, and export those jobs.
 
-The agent harness is a server-side loop that gives a model selected tools and returns their results to the conversation. Start with one provider adapter for an OpenAI-compatible chat endpoint with structured tool calls. The user supplies the base URL, model and API key. A local endpoint can use the same adapter if it supports that contract. Other providers can implement the same interface.
+## Optional Printbuddy handoff
 
-| Tool or action | Contract |
+The owner selects Stage in Printbuddy after review. Workbench sends the reviewed artifact to the library and stores the returned file ID. For a generated slice, upload the output bytes. For an imported slice, upload the original bytes. A multi-plate handoff sends the whole package and records the reviewed plate locally.
+
+Use a server-held library upload credential and multipart `POST /api/v1/library/files`. Supply the mapped `target_printer_id` when configured. The route uses that ID during upload validation. The handoff does not convey a queue entry, a selected ACE mapping or an approval to start. Printbuddy owns subsequent queue and control actions for that handoff. Workbench can still read printer status.
+
+Key the receipt by instance, target and artifact hash. Reuse a successful receipt on repeated clicks. If the response is lost, reconcile with the library before retrying. Direct delivery is a separate explicit choice. A failed handoff must never fall back to a direct upload or start. No upstream Printbuddy change is required. [Library upload implementation](https://github.com/vmhomelab/printbuddy/blob/v0.2.5.5/backend/app/api/routes/library.py#L1772-L1924) · [Printbuddy fork's S1 multicolor dispatch issue](https://github.com/cpritchett/printbuddy/issues/1)
+
+## Web service and optional assistant
+
+Use a Python web service, a responsive frontend, SQLite for job and operation records, and a mounted directory for artifacts. Persist source revisions, slice attempts, evidence, transfer receipts and printer events. A job history links the original model to each slice, destination and observed outcome. The service owns the worker queue. Printer state polling must keep other devices usable when one connection fails.
+
+The optional server-side agent harness accepts a provider URL, model and API key. Start with an OpenAI-compatible endpoint that supports structured tool calls. Use an authenticated settings page over HTTPS. Store the key server-side, return configured status, and allow replacement or deletion.
+
+| Tool group | Contract |
 | --- | --- |
-| Read job evidence | Return plate metadata, tool uses, warnings and source references for the selected file. |
-| Read printer snapshot | Return capability-filtered state for the selected printer. Include age and field origins. |
-| Compare job and printer | Run the same deterministic comparison used by the review screen. |
-| Propose staging | Prepare a proposal with file hash, plate context, destination instance and target printer. The UI displays it for owner confirmation. |
+| Prepare and slice | Inspect model dimensions and available profiles, prepare a derived revision, propose slice settings, and run a local slice for the selected job. Return artifact references and worker status. |
+| Review | Read the selected plate, printer snapshot and findings. Explain mismatches with references to file commands, profile settings or device observations. |
+| Deliver or control | Prepare a named proposal for library staging, printer upload, start, pause, resume or cancel. Only the owner can authorize execution in the web client. Upload and Start require distinct actions. |
 
-The browser submits the provider key once through an authenticated settings page over HTTPS. The server stores it in a protected secret store and returns only configured status. Permit replacement and deletion. Keep printer access codes, provider keys, CAD files, 3MF archives and raw G-code outside model requests and logs. Show the configured provider and the categories of evidence sent before first use.
-
-Bind each tool call to the selected job, printer and owner session. Validate arguments on the server. Treat file comments and printer strings as data. The model can request the named tools only. Stop after a configurable turn and time budget. On provider timeout, invalid output or missing credentials, preserve the report and offer retry. An approval belongs to one proposed action and expires when its target changes.
-
-Test against a fake provider before testing with an owner's key. Cover valid tool calls, malformed arguments, budget exhaustion, connection failure, and a fabricated instruction embedded in a filename. Acceptance requires the ordinary review flow to work with the provider disconnected.
-
-## Optional Printbuddy staging
-
-Configure an instance URL, library-upload credential and optional target printer ID per printer. Use the existing multipart library upload route. Display the destination and file before sending. Staging ends when Printbuddy returns the library record. Use a local receipt keyed by destination instance, target printer and file hash to prevent accidental repeat submissions. If the server loses the upload response, inspect the destination library before retrying.
-
-Printer monitoring, tool mapping changes, filament motion and print start are distinct operations. Version one delivers review and library staging. Multicolor dispatch is a separate project tracked on the Printbuddy fork. [Library upload implementation](https://github.com/vmhomelab/printbuddy/blob/v0.2.5.5/backend/app/api/routes/library.py) · [Dispatch tracking issue](https://github.com/cpritchett/printbuddy/issues/1)
+Apply the same validation and capability rules to web and assistant requests. Restrict tools to the owner session and the selected job. Keep API keys, printer credentials, raw G-code and CAD files outside model requests and logs. Show which metadata goes to the provider. Treat file and printer strings as data. Set turn and time limits. A provider failure leaves the job, slice and manual controls usable.
 
 ## Delivery and acceptance
 
-| Increment | Exit test |
+| Increment | Evidence required |
 | --- | --- |
-| File inspection and web review | Desktop and mobile show the same findings for a T0-only file with four profiles, a two-tool file, and an unsupported macro. Browser refresh preserves the review. |
-| Three printer adapters | Compare read-only results with each physical printer. On the S1, test an empty gate with retained metadata. On the Voron, test a manual spool declaration. On the A1 mini, record the actual firmware, LAN access and reported spool capabilities. Disconnect each printer and verify its stale state. |
-| Optional assistant | Explain a mismatch with references to actual findings. Run the fake-provider cases above. Confirm from the request payload that only the selected evidence leaves the server. |
-| Optional Printbuddy handoff | Stage a supported file in a test library. Verify its hash, receipt, and unchanged print queue. Exercise duplicate selection, revoked credentials and an interrupted upload. |
+| Offline preparation and slicing | With the provider, printer and Printbuddy disconnected, prepare a FreeCAD part, slice it for the S1, and download the reviewed result. Inspect a failed slice and retry. Refresh the browser during a slice and recover the result. |
+| Profile and format coverage | Slice the same simple part separately for all three machines. Inspect each output's target, bounds, plate and startup commands. Preserve supported multi-material assignments or reject the import explicitly. |
+| File and device review | Exercise a T0-only file with four header profiles, a two-tool file, a multi-plate file, and an unsupported macro. Compare a fresh and disconnected snapshot on each physical printer. Test an empty ACE gate with retained metadata. |
+| Standalone operation | Use a fake device to test collisions, repeated clicks, wrong plate, changed map, lost responses and restart recovery. Then witness an approved upload, remote verification and separate start on each supported device. Exercise pause, resume and cancel on a supervised test job before advertising each control. Record firmware and artifact hash. |
+| Single-unit ACE Pro | Use a known-good multicolor job on the S1. Compare observed color changes and final output with the selected tools and physical slots. Keep this result separate from the Printbuddy dispatch issue. |
+| Optional integrations | Exercise the model tools with a fake provider, malformed arguments and a disallowed start attempt. Stage a file in a test Printbuddy library, compare its hash, and make sure that the queue stays unchanged. Test duplicate selection and interrupted upload. |
+| Browser workflow | At desktop and phone widths, cover source preparation, slice status, review, both destinations and separate start. Exercise keyboard navigation, unsupported controls and recovery after disconnect. |
 
-Start with a sanitized fixture for each protocol. An earlier Printbuddy test observed S1 ACE telemetry. This fork still needs its own hardware acceptance on all three printers. The mockups use illustrative data. Optional FreeCAD export and headless slicing can follow after the review flow supports existing sliced files.
-
+Perform first hardware trials as supervised qualification runs. Record the artifact, intended action and operator approval before executing each trial. Publish a capability to the normal interface only after its trial passes. Record fixture results separately from hardware results. Each physical capability needs evidence for the specific printer, firmware, profile and format. A first usable milestone is one offline S1 model-to-slice workflow and one supervised single-material direct print. The three-printer and ACE requirements remain part of the product scope.
 
 ## Implementation work for subagents
 
-| Work package | Owner and dependencies | Deliverable and deterministic test |
+| Work package | Ownership and dependencies | Deterministic test |
 | --- | --- | --- |
-| File inspector and common contract | One core agent starts first. | Publish a versioned report and printer snapshot schema. Compare expected reports against single-tool, multi-tool, multi-plate and unknown fixtures. |
-| Printer adapters | Assign one agent per protocol after the core contract lands. The S1 adapter can extend shared Moonraker reads. | Each agent owns its adapter and fixtures. Run the same contract tests for fresh, partial, stale and disconnected states. Compare output with the device during hardware acceptance. |
-| Responsive client | One interface agent uses the published fixtures. | Cover printer switching, unknown material, manual spool entry, failed connections and saved reviews. Exercise touch and keyboard paths at phone and desktop widths. |
-| Assistant | One agent owns the provider adapter and tool registry after the report service lands. | Test the tool loop with a fake provider. Inspect outgoing fields. Test refusal of an unavailable tool and invalidation of a proposal after a printer switch. |
-| Printbuddy connector | One integration agent owns library staging after the artifact store lands. | Exercise the library API against a test instance. Match the stored file and receipt to the reviewed artifact. |
+| Job and operation contracts | Core agent defines source revisions, profile snapshots, slice attempts, review records and approval state. | Recover interrupted attempts and reject stale or repeated approvals. |
+| Geometry and slicer worker | Worker agent adapts FreeCAD export and Orca execution after the job contract lands. | Run a real sample through both programs. Compare selected geometry, target metadata and output manifest. |
+| Profiles and adapters | Assign Moonraker and Bambu LAN to separate agents. Give the S1 extension its own fixtures and ACE tests. | Run shared observation and control contract tests, plus per-printer file and profile fixtures. |
+| Responsive web client | Interface agent works against the published contracts. | Exercise model-to-print and pre-sliced paths on phone and desktop with the other integrations disconnected. |
+| Agent harness and Printbuddy | Give the tool registry and library connector separate owners after job and operation contracts land. | Use a fake provider and test library. Test permission boundaries, ambiguous outcomes and file identity. |
 
-Before delegating each package, use `jev lane classify` with the current task. Give the selected agent its own files and test command. Use `jev lane step` with the diff and test results after each cycle. The integrating agent owns cross-printer browser tests and records hardware evidence separately.
+Use `jev lane classify` before assigning each package. Give each agent its own files and test command. Run `jev lane step` with the actual diff and check result. The integrating agent owns the complete workflow tests and records physical acceptance separately.
