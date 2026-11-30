@@ -1,33 +1,14 @@
-# Secrets / local credentials
-.env
-.env.*
-!.env.example
-!.env.EXAMPLE
-!.env.template
-auth.json
-
-# Python
 __pycache__/
 *.py[cod]
-
-# Hermes runtime/user data
-memories/
-sessions/
-plans/
-workspace/
-home/
-backups/
-.hermes-backups/
-cache/
-local/
-
-# Generated 3D-print files
+.venv/
+.DS_Store
+.env
+.env.*
+*.FCStd
+*.FCStd1
 *.gcode
 *.stl
 *.3mf
-
-# Temporary/editor files
-*.tmp
-*.bak
-*~
-.DS_Store
+jobs/
+profiles.json
+local/

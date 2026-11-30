@@ -1,0 +1,155 @@
+"""Integration checks for local upload, job persistence and origin checks."""
+
+import http.client
+import json
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from workbench.web import JobStore, LocalServer, _load_profiles
+
+
+class WebMilestoneTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.profile_files = {}
+        for name in ("machine", "process", "filament"):
+            path = self.root / f"{name}.json"
+            path.write_text('{"name":"example"}', encoding="utf-8")
+            self.profile_files[name] = str(path)
+        self.profile_path = self.root / "profiles.json"
+        profile = {"id": "example", "name": "Example printer", **self.profile_files}
+        self.profile_path.write_text(json.dumps([profile]), encoding="utf-8")
+        self.store = JobStore(self.root / "jobs", _load_profiles(self.profile_path), "freecad", "orca")
+        self.server = LocalServer(("127.0.0.1", 0), self.store)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.store.close)
+
+    def request(self, method, path, *, body=None, headers=None):
+        headers = headers or {}
+        headers.setdefault("Host", f"127.0.0.1:{self.server.server_port}")
+        if method == "POST":
+            headers.setdefault("Origin", f"http://127.0.0.1:{self.server.server_port}")
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        connection.request(method, path, body=body, headers=headers)
+        result = connection.getresponse()
+        payload = result.read()
+        status = result.status
+        connection.close()
+        if result.getheader("Content-Type", "").startswith("application/json"):
+            return status, json.loads(payload)
+        return status, payload
+
+    def wait_for_status(self, identifier, status):
+        for _ in range(100):
+            _, job = self.request("GET", f"/api/jobs/{identifier}")
+            if job["status"] == status:
+                return job
+            time.sleep(0.01)
+        self.fail(f"Job did not reach {status}")
+
+    def test_upload_review_download_and_profile_snapshot(self):
+        def fake_run(job_dir, source, profile, *, freecad, orca):
+            self.assertEqual(source.read_bytes(), b"model")
+            self.assertEqual(Path(profile["machine"]).read_text(), '{"name":"example"}')
+            (job_dir / "output.gcode").write_text("G1 X1\nT0\n", encoding="utf-8")
+            return {
+                "status": "review_ready",
+                "source": {"sha256": "source-digest"},
+                "artifact": {"size": 9, "sha256": "output-digest"},
+                "review": {"tools": [{"tool": 0, "first_line": 2}], "temperatures": [], "findings": []},
+            }
+        with patch("workbench.web.run_job", side_effect=fake_run):
+            status, submitted = self.request("POST", "/api/jobs", body=b"model", headers={
+                "Content-Type": "application/octet-stream", "X-File-Name": "example.FCStd", "X-Profile-Id": "example",
+            })
+            self.assertEqual(status, 202)
+            job = self.wait_for_status(submitted["id"], "ready")
+        self.assertEqual(job["source_name"], "example.FCStd")
+        self.assertEqual(job["review"]["review"]["tools"][0]["tool"], 0)
+        self.assertEqual(self.request("GET", f"/api/jobs/{job['id']}/gcode"), (200, b"G1 X1\nT0\n"))
+        self.assertEqual((self.root / "jobs" / job["id"] / "profile.json").is_file(), True)
+        self.assertEqual(self.request("GET", "/api/jobs")[1][0]["id"], job["id"])
+
+    def test_failed_job_can_retry_with_original_profile(self):
+        attempts = [RuntimeError("temporary failure"), {"status": "review_ready", "review": {}}]
+        def fake_run(job_dir, source, profile, *, freecad, orca):
+            outcome = attempts.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            self.assertEqual(Path(profile["machine"]).read_text(), '{"name":"example"}')
+            (job_dir / "output.gcode").write_text("T0\n", encoding="utf-8")
+            return outcome
+        with patch("workbench.web.run_job", side_effect=fake_run):
+            status, submitted = self.request("POST", "/api/jobs", body=b"model", headers={
+                "Content-Type": "application/octet-stream", "X-File-Name": "example.FCStd", "X-Profile-Id": "example",
+            })
+            self.assertEqual(status, 202)
+            self.wait_for_status(submitted["id"], "failed")
+            Path(self.profile_files["machine"]).write_text('{"name":"changed"}', encoding="utf-8")
+            self.assertEqual(self.request("POST", f"/api/jobs/{submitted['id']}/retry")[0], 202)
+            self.wait_for_status(submitted["id"], "ready")
+        self.assertEqual(self.request("POST", f"/api/jobs/{submitted['id']}/retry")[0], 409)
+
+    def test_second_server_cannot_recover_an_active_job_directory(self):
+        with self.assertRaisesRegex(RuntimeError, "already in use"):
+            JobStore(self.root / "jobs", _load_profiles(self.profile_path), "freecad", "orca")
+
+    def test_restart_recovers_published_slice_and_retries_partial_slice(self):
+        import hashlib
+        completed = self.root / "jobs" / ("a" * 32)
+        completed.mkdir()
+        output = b"T0\n"
+        (completed / "output.gcode").write_bytes(output)
+        review = {"artifact": {"sha256": hashlib.sha256(output).hexdigest()}, "review": {"tools": []}}
+        (completed / "review.json").write_text(json.dumps(review))
+        (completed / "job.json").write_text(json.dumps({"id": "a" * 32, "status": "processing", "created_at": "2026-01-01"}))
+        partial = self.root / "jobs" / ("b" * 32)
+        partial.mkdir()
+        (partial / "output.gcode").write_bytes(b"partial")
+        (partial / "source.FCStd").write_bytes(b"model")
+        (partial / "profile.json").write_text(json.dumps({"id": "example", "name": "Example printer", **self.profile_files}))
+        (partial / "job.json").write_text(json.dumps({"id": "b" * 32, "status": "processing", "created_at": "2026-01-01"}))
+        corrupt = self.root / "jobs" / ("c" * 32)
+        corrupt.mkdir()
+        (corrupt / "output.gcode").write_bytes(b"partial")
+        (corrupt / "review.json").write_text("{broken")
+        (corrupt / "job.json").write_text(json.dumps({"id": "c" * 32, "status": "processing", "created_at": "2026-01-01"}))
+        self.server.shutdown()
+        self.server.server_close()
+        self.store.close()
+        recovered = JobStore(self.root / "jobs", _load_profiles(self.profile_path), "freecad", "orca")
+        try:
+            self.assertEqual(recovered.get("a" * 32)["status"], "ready")
+            self.assertEqual(recovered.get("b" * 32)["status"], "interrupted")
+            self.assertEqual(recovered.get("c" * 32)["status"], "interrupted")
+            def repaired(job_dir, source, profile, **kwargs):
+                (job_dir / "output.gcode").write_bytes(b"new")
+                return {"review": {}}
+            with patch("workbench.web.run_job", side_effect=repaired):
+                recovered.retry("b" * 32)
+                recovered.executor.shutdown(wait=True)
+            self.assertEqual(recovered.get("b" * 32)["status"], "ready")
+            self.assertEqual((partial / "output.gcode").read_bytes(), b"new")
+        finally:
+            recovered.close()
+
+    def test_origin_host_and_upload_limits(self):
+        self.assertEqual(self.request("GET", "/api/profiles")[0], 200)
+        self.assertEqual(self.request("GET", "/", headers={"Host": "external.example"})[0], 403)
+        common = {"Content-Type": "application/octet-stream", "X-File-Name": "example.FCStd", "X-Profile-Id": "example"}
+        self.assertEqual(self.request("POST", "/api/jobs", body=b"model", headers={**common, "Origin": "https://external.example"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/jobs", body=b"model", headers={**common, "X-File-Name": "../example.FCStd"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/jobs", body=b"model", headers={**common, "X-Profile-Id": "unknown"})[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

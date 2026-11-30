@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>__APP_NAME__</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0c171a; color: #e8f1ed; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, select, input { font: inherit; }
+    button { cursor: pointer; }
+    .shell { max-width: 1220px; margin: auto; min-height: 100vh; display: grid; grid-template-columns: 260px minmax(0,1fr); }
+    aside { background: #142426; border-right: 1px solid #304346; padding: 28px 18px; }
+    .brand { font-weight: 750; font-size: 21px; letter-spacing: -.04em; margin-bottom: 32px; }
+    .brand span { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: #bbefcb; color: #11271d; margin-right: 9px; }
+    .overline { color: #92aca8; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .jobs { display: grid; gap: 6px; margin-top: 12px; }
+    .jobs button { width: 100%; color: #c7d8d2; text-align: left; background: transparent; border: 0; border-radius: 10px; padding: 12px; }
+    .jobs button:hover, .jobs button.active { background: #263e3c; }
+    .jobs small { color: #9db4ae; display: block; margin-top: 4px; }
+    main { min-width: 0; padding: 32px; }
+    h1 { font-size: clamp(27px, 3vw, 36px); letter-spacing: -.05em; margin: 4px 0 22px; }
+    h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; }
+    p { line-height: 1.55; }
+    .grid { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(280px,.9fr); gap: 17px; align-items: start; }
+    .stack { display: grid; gap: 17px; }
+    .card { border: 1px solid #334a49; background: #17282a; border-radius: 15px; overflow: hidden; }
+    .card h2 { padding: 16px 18px; border-bottom: 1px solid #304644; }
+    .cardbody { padding: 18px; }
+    .field { display: grid; gap: 7px; margin-bottom: 16px; }
+    label { color: #c7d9d1; font-size: 13px; font-weight: 650; }
+    select, input[type=file] { width: 100%; background: #0e1d1e; color: #f0f6f1; border: 1px solid #4b6863; border-radius: 9px; padding: 11px; min-height: 43px; }
+    button.primary, a.primary { background: #bbefcb; color: #11271d; border: 1px solid #bbefcb; font-weight: 750; padding: 11px 16px; border-radius: 9px; text-decoration: none; display: inline-block; }
+    button.secondary { background: #29403d; color: #e7f4eb; border: 1px solid #49635f; font-weight: 650; padding: 10px 15px; border-radius: 9px; }
+    button:disabled { opacity: .48; cursor: not-allowed; }
+    .hint, .muted { color: #a4bbb4; font-size: 13px; }
+    .status { background: #223a37; border: 1px solid #487461; border-radius: 8px; padding: 9px 11px; color: #d5f2de; font-size: 13px; display: inline-block; }
+    .status.failed, .status.interrupted { background: #473326; border-color: #a67548; color: #f7dabb; }
+    .summary { margin: 0 0 18px; font-size: 14px; }
+    .summary strong { display: block; color: #fff; margin-bottom: 4px; font-size: 19px; }
+    .pair { border-top: 1px solid #304644; padding: 10px 0; display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+    .pair:first-child { border-top: 0; }
+    .pair span:first-child { color: #9fb8b0; }
+    .pair span:last-child { text-align: right; overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
+    .finding { border-left: 3px solid #cba972; padding: 8px 12px; background: #233431; margin: 8px 0; border-radius: 3px 7px 7px 3px; font-size: 13px; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: #102022; border-radius: 8px; padding: 12px; color: #c5ded3; font-size: 12px; }
+    .hidden { display: none !important; }
+    #notice { min-height: 22px; margin: 10px 0 0; color: #f6d098; }
+    @media(max-width: 900px) { .shell { grid-template-columns: 190px minmax(0,1fr); } main { padding: 22px; } .grid { grid-template-columns: 1fr; } }
+    @media(max-width: 620px) { .shell { display: block; } aside { border-right: 0; border-bottom: 1px solid #304346; padding: 15px; } .brand { margin: 0 0 12px; } .jobs { display: flex; overflow-x: auto; } .jobs button { flex: 0 0 170px; } main { padding: 17px 14px 35px; } }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <aside>
+    <div class="brand"><span aria-hidden="true">M</span>__APP_NAME__</div>
+    <div class="overline">Jobs</div>
+    <div class="jobs" id="jobs" aria-label="Saved jobs"></div>
+  </aside>
+  <main>
+    <div class="overline">Local print preparation</div>
+    <h1>Prepare a print</h1>
+    <div class="grid">
+      <div class="stack">
+        <section class="card" aria-labelledby="prepareHeading">
+          <h2 id="prepareHeading">FreeCAD to G-code</h2>
+          <div class="cardbody">
+            <form id="uploadForm">
+              <div class="field"><label for="model">FreeCAD model</label><input id="model" type="file" accept=".FCStd,.fcstd" required></div>
+              <div class="field"><label for="profile">Slicer profile</label><select id="profile" required></select></div>
+              <button type="submit" id="sliceButton" class="primary">Slice model</button>
+            </form>
+            <p class="hint">The selected profile supplies the machine, process, and filament settings. Your model stays on this computer.</p>
+            <div id="notice" role="status" aria-live="polite"></div>
+          </div>
+        </section>
+        <section class="card" id="reviewCard" aria-labelledby="reviewHeading">
+          <h2 id="reviewHeading">Job review</h2>
+          <div class="cardbody" id="reviewContent"><p class="muted">Select a saved job or slice a FreeCAD model.</p></div>
+        </section>
+      </div>
+      <div class="stack">
+        <section class="card" aria-labelledby="detailsHeading">
+          <h2 id="detailsHeading">Slice evidence</h2>
+          <div class="cardbody" id="evidence"><p class="muted">Source, profile, and output details appear after slicing.</p></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+(() => {
+  const jobsNode = document.getElementById('jobs');
+  const reviewNode = document.getElementById('reviewContent');
+  const evidenceNode = document.getElementById('evidence');
+  const noticeNode = document.getElementById('notice');
+  const form = document.getElementById('uploadForm');
+  let selectedJob = null;
+  let refreshTimer = null;
+
+  async function request(path, options) {
+    const response = await fetch(path, {cache: 'no-store', ...options});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'The request failed');
+    return data;
+  }
+  function paragraph(parent, text, className) {
+    const p = document.createElement('p');
+    p.textContent = String(text);
+    if (className) p.className = className;
+    parent.append(p);
+    return p;
+  }
+  function line(parent, label, value) {
+    const row = document.createElement('div');
+    row.className = 'pair';
+    const a = document.createElement('span');
+    a.textContent = label;
+    const b = document.createElement('span');
+    b.textContent = value == null ? 'Unknown' : String(value);
+    row.append(a, b);
+    parent.append(row);
+  }
+  function heading(parent, text) {
+    const h = document.createElement('strong');
+    h.textContent = text;
+    parent.append(h);
+  }
+  function renderJob(job) {
+    selectedJob = job.id;
+    if (job.status === 'ready') noticeNode.textContent = '';
+    reviewNode.replaceChildren();
+    evidenceNode.replaceChildren();
+    const title = document.createElement('div');
+    title.className = 'summary';
+    heading(title, job.source_name);
+    const status = document.createElement('span');
+    status.className = 'status ' + job.status;
+    status.textContent = job.status.replace('_', ' ');
+    title.append(status);
+    reviewNode.append(title);
+    line(reviewNode, 'Profile', job.profile_name);
+    line(reviewNode, 'Created', new Date(job.created_at).toLocaleString());
+    if (job.error) paragraph(reviewNode, job.error, 'finding');
+
+    const review = job.review;
+    if (job.status === 'ready' && review) {
+      const details = review.review || {};
+      const tools = Array.isArray(details.tools) ? details.tools : [];
+      const findings = Array.isArray(details.findings) ? details.findings : [];
+      line(reviewNode, 'Tools used', tools.length ? tools.map(item => 'T' + item.tool).join(', ') : 'No tool change found');
+      if (findings.length) findings.forEach(item => {
+        const value = typeof item === 'string' ? item : (item.message || JSON.stringify(item));
+        paragraph(reviewNode, value, 'finding');
+      });
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const download = document.createElement('a');
+      download.className = 'primary';
+      download.textContent = 'Download G-code';
+      download.href = '/api/jobs/' + job.id + '/gcode';
+      actions.append(download);
+      reviewNode.append(actions);
+      const artifact = review.artifact || {};
+      line(evidenceNode, 'G-code SHA-256', artifact.sha256);
+      line(evidenceNode, 'G-code size', artifact.size == null ? null : artifact.size + ' bytes');
+      const input = review.source || {};
+      line(evidenceNode, 'Source SHA-256', input.sha256);
+      const temperatures = details.temperatures || {};
+      if (Array.isArray(temperatures)) temperatures.forEach(item => line(evidenceNode, item.command + ' · line ' + item.line, item.celsius + ' °C'));
+      if (tools.length) {
+        const list = document.createElement('pre');
+        list.textContent = tools.map(item => `T${item.tool} · first line ${item.first_line}`).join('\n');
+        evidenceNode.append(list);
+      }
+    } else if (job.status === 'queued' || job.status === 'processing') {
+      paragraph(reviewNode, 'FreeCAD and OrcaSlicer are preparing this job. You can return to it later.', 'muted');
+    } else if (job.status === 'failed' || job.status === 'interrupted') {
+      const retry = document.createElement('button');
+      retry.className = 'secondary';
+      retry.textContent = 'Retry slice';
+      retry.onclick = async () => {
+        try { await request('/api/jobs/' + job.id + '/retry', {method: 'POST'}); await refresh(); }
+        catch (error) { noticeNode.textContent = error.message; }
+      };
+      reviewNode.append(retry);
+    }
+    if (job.status !== 'ready') line(evidenceNode, 'Status', job.status);
+    for (const button of jobsNode.querySelectorAll('button')) button.classList.toggle('active', button.dataset.job === job.id);
+    clearTimeout(refreshTimer);
+    if (job.status === 'queued' || job.status === 'processing') refreshTimer = setTimeout(refresh, 1200);
+  }
+  async function refresh() {
+    try {
+      const jobs = await request('/api/jobs');
+      jobsNode.replaceChildren();
+      for (const job of jobs) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.job = job.id;
+        button.textContent = job.source_name;
+        const small = document.createElement('small');
+        small.textContent = job.status.replace('_', ' ');
+        button.append(small);
+        button.onclick = () => renderJob(job);
+        jobsNode.append(button);
+      }
+      if (jobs.length) renderJob(jobs.find(job => job.id === selectedJob) || jobs[0]);
+    } catch (error) { noticeNode.textContent = error.message; }
+  }
+  form.onsubmit = async event => {
+    event.preventDefault();
+    noticeNode.textContent = '';
+    const file = document.getElementById('model').files[0];
+    if (!file || !file.name.toLowerCase().endsWith('.fcstd')) { noticeNode.textContent = 'Choose a FreeCAD .FCStd file.'; return; }
+    if (file.size > 32 * 1024 * 1024) { noticeNode.textContent = 'The model exceeds 32 MiB.'; return; }
+    const button = document.getElementById('sliceButton');
+    button.disabled = true;
+    try {
+      const job = await request('/api/jobs', {
+        method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Profile-Id': document.getElementById('profile').value}, body: file
+      });
+      selectedJob = job.id;
+      form.reset();
+      noticeNode.textContent = 'Slice queued.';
+      await refresh();
+    } catch (error) { noticeNode.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  async function initialize() {
+    try {
+      const profiles = await request('/api/profiles');
+      const select = document.getElementById('profile');
+      select.replaceChildren();
+      for (const profile of profiles) {
+        const option = document.createElement('option');
+        option.value = profile.id;
+        option.textContent = profile.name;
+        select.append(option);
+      }
+      await refresh();
+    } catch (error) { noticeNode.textContent = error.message; }
+  }
+  initialize();
+})();
+</script>
+</body>
+</html>

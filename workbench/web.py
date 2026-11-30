@@ -1,0 +1,366 @@
+"""Local web interface for turning a FreeCAD document into a reviewed slice."""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from .pipeline import run_job
+
+APP_NAME = "Model review"
+MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
+PROFILE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
+STATIC_HTML = Path(__file__).parent / "static" / "index.html"
+
+
+def _timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _write_json(path: Path, value: dict) -> None:
+    temp = path.with_suffix(".tmp")
+    with temp.open("w", encoding="utf-8") as handle:
+        json.dump(value, handle, ensure_ascii=False, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+    temp.replace(path)
+
+
+def _load_profiles(path: Path) -> dict[str, dict]:
+    with path.open(encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, list) or not data:
+        raise ValueError("Profiles must be a nonempty JSON list")
+    profiles = {}
+    for profile in data:
+        if not isinstance(profile, dict):
+            raise ValueError("Each profile must be an object")
+        identifier = profile.get("id")
+        name = profile.get("name")
+        if not isinstance(identifier, str) or not PROFILE_ID.fullmatch(identifier):
+            raise ValueError("Profile ID must use letters, digits, dot, dash or underscore")
+        if identifier in profiles:
+            raise ValueError(f"Duplicate profile ID: {identifier}")
+        if not isinstance(name, str) or not name.strip() or len(name) > 120:
+            raise ValueError("Each profile needs a short name")
+        for key in ("machine", "process", "filament"):
+            value = profile.get(key)
+            if not isinstance(value, str) or not Path(value).is_absolute():
+                raise ValueError(f"Profile {identifier} needs an absolute {key} path")
+            if not Path(value).is_file():
+                raise ValueError(f"Profile {identifier} {key} file does not exist")
+        bed_type = profile.get("bed_type")
+        if bed_type is not None and (not isinstance(bed_type, str) or len(bed_type) > 120):
+            raise ValueError(f"Profile {identifier} has an invalid bed type")
+        profiles[identifier] = profile.copy()
+    return profiles
+
+
+class JobStore:
+    def __init__(self, data_dir: Path, profiles: dict[str, dict], freecad: str, orca: str):
+        self.data_dir = data_dir.expanduser().resolve()
+        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.data_dir.chmod(0o700)
+        self._lock_file = (self.data_dir / ".server.lock").open("a+b")
+        try:
+            fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            self._lock_file.close()
+            raise RuntimeError("This job directory is already in use") from exc
+        self.profiles = profiles
+        self.freecad = freecad
+        self.orca = orca
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="print-job")
+        self.lock = threading.RLock()
+        self._recover()
+
+    def close(self) -> None:
+        self.executor.shutdown(wait=True, cancel_futures=True)
+        if not self._lock_file.closed:
+            fcntl.flock(self._lock_file, fcntl.LOCK_UN)
+            self._lock_file.close()
+
+    def _recover(self) -> None:
+        for metadata in self.data_dir.glob("*/job.json"):
+            try:
+                job = json.loads(metadata.read_text(encoding="utf-8"))
+                if job.get("status") not in ("queued", "processing"):
+                    continue
+                artifact = metadata.parent / "output.gcode"
+                report = metadata.parent / "review.json"
+                job["status"] = "interrupted"
+                if artifact.is_file() and report.is_file():
+                    try:
+                        review = json.loads(report.read_text(encoding="utf-8"))
+                        with artifact.open("rb") as stream:
+                            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                        if review.get("artifact", {}).get("sha256") == digest:
+                            job["status"] = "ready"
+                            job["review"] = review
+                    except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+                        pass
+                if job["status"] == "interrupted":
+                    job["error"] = "The service stopped before the slice finished. Retry this job."
+                job["updated_at"] = _timestamp()
+                _write_json(metadata, job)
+            except (OSError, json.JSONDecodeError, TypeError):
+                continue
+
+    def job_path(self, identifier: str) -> Path:
+        if not JOB_ID.fullmatch(identifier):
+            raise ValueError("Invalid job ID")
+        path = self.data_dir / identifier
+        if not path.is_dir() or path.is_symlink():
+            raise FileNotFoundError("Job not found")
+        return path
+
+    def get(self, identifier: str) -> dict:
+        path = self.job_path(identifier) / "job.json"
+        with self.lock:
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise FileNotFoundError("Job record not found") from exc
+
+    def list(self) -> list[dict]:
+        jobs = []
+        for path in self.data_dir.glob("*/job.json"):
+            try:
+                jobs.append(self.get(path.parent.name))
+            except (ValueError, FileNotFoundError):
+                pass
+        return sorted(jobs, key=lambda item: item.get("created_at", ""), reverse=True)
+
+    def create(self, file_name: str, source_bytes: bytes, profile_id: str) -> dict:
+        if profile_id not in self.profiles:
+            raise ValueError("Unknown profile")
+        if (
+            not isinstance(file_name, str)
+            or len(file_name) > 255
+            or not file_name.lower().endswith(".fcstd")
+            or any(character in file_name for character in "/\\\x00\r\n")
+        ):
+            raise ValueError("Upload a FreeCAD .FCStd document")
+        if not source_bytes or len(source_bytes) > MAX_UPLOAD_BYTES:
+            raise ValueError("The model is empty or exceeds 32 MiB")
+        identifier = uuid.uuid4().hex
+        path = self.data_dir / identifier
+        path.mkdir(mode=0o700)
+        source = path / "source.FCStd"
+        try:
+            source.write_bytes(source_bytes)
+            snapshot = self.profiles[profile_id].copy()
+            for key in ("machine", "process", "filament"):
+                destination = path / f"{key}.json"
+                shutil.copyfile(snapshot[key], destination)
+                snapshot[key] = str(destination)
+            _write_json(path / "profile.json", snapshot)
+        except OSError as exc:
+            shutil.rmtree(path)
+            raise ValueError("Could not save the model and profile snapshot") from exc
+        job = {
+            "id": identifier,
+            "source_name": Path(file_name).name,
+            "profile_id": profile_id,
+            "profile_name": self.profiles[profile_id]["name"],
+            "status": "queued",
+            "created_at": _timestamp(),
+            "updated_at": _timestamp(),
+        }
+        with self.lock:
+            _write_json(path / "job.json", job)
+        self.executor.submit(self._process, identifier)
+        return job
+
+    def retry(self, identifier: str) -> dict:
+        with self.lock:
+            job = self.get(identifier)
+            if job["status"] not in ("failed", "interrupted"):
+                raise ValueError("Only failed or interrupted jobs can be retried")
+            path = self.job_path(identifier)
+            if not (path / "source.FCStd").is_file() or not (path / "profile.json").is_file():
+                raise ValueError("The source model or profile snapshot is missing")
+            (path / "output.gcode").unlink(missing_ok=True)
+            (path / "review.json").unlink(missing_ok=True)
+            job["status"] = "queued"
+            job.pop("error", None)
+            job.pop("review", None)
+            job["updated_at"] = _timestamp()
+            _write_json(path / "job.json", job)
+        self.executor.submit(self._process, identifier)
+        return job
+
+    def _process(self, identifier: str) -> None:
+        try:
+            job = self.get(identifier)
+            path = self.job_path(identifier)
+            with self.lock:
+                job["status"] = "processing"
+                job["updated_at"] = _timestamp()
+                _write_json(path / "job.json", job)
+            review = run_job(
+                path,
+                path / "source.FCStd",
+                json.loads((path / "profile.json").read_text(encoding="utf-8")),
+                freecad=self.freecad,
+                orca=self.orca,
+            )
+            if not isinstance(review, dict) or not (path / "output.gcode").is_file():
+                raise RuntimeError("The slicer did not produce a reviewable G-code file")
+            with self.lock:
+                job = self.get(identifier)
+                job["review"] = review
+                job["status"] = "ready"
+                job["updated_at"] = _timestamp()
+                _write_json(path / "job.json", job)
+        except Exception as exc:
+            with self.lock:
+                try:
+                    job = self.get(identifier)
+                    job["status"] = "failed"
+                    job["error"] = str(exc)[:400]
+                    job["updated_at"] = _timestamp()
+                    _write_json(self.job_path(identifier) / "job.json", job)
+                except (ValueError, FileNotFoundError):
+                    pass
+
+
+class LocalServer(ThreadingHTTPServer):
+    def __init__(self, address: tuple[str, int], store: JobStore):
+        super().__init__(address, LocalHandler)
+        self.store = store
+
+
+class LocalHandler(BaseHTTPRequestHandler):
+    server: LocalServer
+
+    def _allowed(self) -> bool:
+        authority = self.headers.get("Host", "")
+        permitted = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+        if authority not in permitted:
+            self._error(403, "This service accepts requests from localhost only")
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in {f"http://{host}" for host in permitted}:
+            self._error(403, "Cross-site requests are unavailable")
+            return False
+        if self.command == "POST" and origin is None:
+            self._error(403, "The request needs a local browser origin")
+            return False
+        return True
+
+    def _response(self, status: int, content: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _json(self, status: int, value: object) -> None:
+        self._response(status, json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _error(self, status: int, message: str) -> None:
+        self._json(status, {"error": message})
+
+    def do_GET(self) -> None:
+        if not self._allowed():
+            return
+        path = urlsplit(self.path).path
+        if path == "/":
+            html = STATIC_HTML.read_text(encoding="utf-8").replace("__APP_NAME__", APP_NAME)
+            self._response(200, html.encode(), "text/html; charset=utf-8")
+        elif path == "/api/profiles":
+            self._json(200, [{"id": p["id"], "name": p["name"]} for p in self.server.store.profiles.values()])
+        elif path == "/api/jobs":
+            self._json(200, self.server.store.list())
+        else:
+            match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})(/gcode)?", path)
+            if match is None:
+                self._error(404, "Page not found")
+                return
+            try:
+                job = self.server.store.get(match.group(1))
+                if match.group(2):
+                    if job["status"] != "ready":
+                        self._error(409, "The slice is not ready")
+                        return
+                    content = (self.server.store.job_path(match.group(1)) / "output.gcode").read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Disposition", f'attachment; filename="{match.group(1)}.gcode"')
+                    self.send_header("Content-Length", str(len(content)))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(content)
+                else:
+                    self._json(200, job)
+            except FileNotFoundError:
+                self._error(404, "Job not found")
+
+    def do_POST(self) -> None:
+        self.connection.settimeout(20)
+        if not self._allowed():
+            return
+        path = urlsplit(self.path).path
+        if path == "/api/jobs":
+            if self.headers.get("Content-Type") != "application/octet-stream":
+                self._error(415, "Use a FreeCAD file upload")
+                return
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self._error(411, "Upload length is required")
+                return
+            if size <= 0 or size > MAX_UPLOAD_BYTES:
+                self._error(413, "Upload is empty or exceeds 32 MiB")
+                return
+            name = unquote(self.headers.get("X-File-Name", ""))
+            profile_id = self.headers.get("X-Profile-Id", "")
+            try:
+                job = self.server.store.create(name, self.rfile.read(size), profile_id)
+            except ValueError as exc:
+                self._error(400, str(exc))
+                return
+            self._json(202, job)
+        else:
+            match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/retry", path)
+            if match is None:
+                self._error(404, "Page not found")
+                return
+            try:
+                self._json(202, self.server.store.retry(match.group(1)))
+            except FileNotFoundError:
+                self._error(404, "Job not found")
+            except ValueError as exc:
+                self._error(409, str(exc))
+
+
+def serve(profiles_path: Path, data_dir: Path, freecad: str, orca: str, port: int = 8765) -> None:
+    if port < 0 or port > 65535:
+        raise ValueError("Port must be between 0 and 65535")
+    profiles = _load_profiles(profiles_path)
+    store = JobStore(data_dir, profiles, freecad, orca)
+    server = LocalServer(("127.0.0.1", port), store)
+    print(f"{APP_NAME} listening on http://127.0.0.1:{server.server_port}/", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        store.close()
