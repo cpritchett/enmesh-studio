@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -243,7 +244,15 @@ class JobStore:
 
 
 class LocalServer(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int], store: JobStore):
+    def __init__(self, address: tuple[str, int], store: JobStore, *, public_origin=None, trusted_proxy=None):
+        if public_origin or trusted_proxy or not ipaddress.ip_address(address[0]).is_loopback:
+            parsed = urlsplit(public_origin or "")
+            if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                    or public_origin != f"https://{parsed.netloc}" or not trusted_proxy):
+                raise ValueError("Proxy mode requires an exact HTTPS origin and a proxy IP address.")
+            trusted_proxy = str(ipaddress.ip_address(trusted_proxy))
+        self.public_origin = public_origin
+        self.trusted_proxy = trusted_proxy
         super().__init__(address, LocalHandler)
         self.store = store
         self.projects = ProjectStore(store.data_dir, store.freecad)
@@ -255,11 +264,18 @@ class LocalHandler(BaseHTTPRequestHandler):
     def _allowed(self) -> bool:
         authority = self.headers.get("Host", "")
         permitted = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
-        if authority not in permitted:
-            self._error(403, "This service accepts requests from localhost only")
+        peer = self.client_address[0]
+        if peer == self.server.trusted_proxy and self.server.public_origin:
+            origin_allowed = self.server.public_origin
+            host_allowed = authority == urlsplit(origin_allowed).netloc
+        else:
+            origin_allowed = f"http://{authority}"
+            host_allowed = ipaddress.ip_address(peer).is_loopback and authority in permitted
+        if not host_allowed:
+            self._error(403, "This host or connection is unavailable")
             return False
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in {f"http://{host}" for host in permitted}:
+        if origin is not None and origin != origin_allowed:
             self._error(403, "Cross-site requests are unavailable")
             return False
         if self.command == "POST" and origin is None:
@@ -301,6 +317,9 @@ class LocalHandler(BaseHTTPRequestHandler):
         return value
 
     def do_GET(self) -> None:
+        if self.path == "/health":
+            self._json(200, {"status": "ok"})
+            return
         if not self._allowed():
             return
         path = urlsplit(self.path).path
@@ -437,13 +456,14 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._error(409, str(exc))
 
 
-def serve(profiles_path: Path, data_dir: Path, freecad: str, orca: str, port: int = 8765) -> None:
+def serve(profiles_path: Path, data_dir: Path, freecad: str, orca: str, port: int = 8765, *,
+          listen="127.0.0.1", public_origin=None, trusted_proxy=None) -> None:
     if port < 0 or port > 65535:
         raise ValueError("Port must be between 0 and 65535")
     profiles = _load_profiles(profiles_path)
     store = JobStore(data_dir, profiles, freecad, orca)
-    server = LocalServer(("127.0.0.1", port), store)
-    print(f"{APP_NAME} listening on http://127.0.0.1:{server.server_port}/", flush=True)
+    server = LocalServer((listen, port), store, public_origin=public_origin, trusted_proxy=trusted_proxy)
+    print(f"{APP_NAME} listening on http://{listen}:{server.server_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

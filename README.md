@@ -55,6 +55,11 @@ python3 -m workbench \
 
 Open `http://127.0.0.1:8765/`. Keep the data directory outside the repository. The local server is intended for a trusted user on the same computer. The profile file and job records stay on that computer.
 
+For access from another device, put an authenticated HTTPS reverse proxy in front of the server.
+Set `--listen` to its private listening address, `--public-origin` to the browser origin, and `--trusted-proxy` to the proxy IP.
+Configure the proxy to preserve the browser Host and Origin headers.
+The `/health` endpoint returns a status for monitoring.
+
 ## Review report
 
 The report identifies the source file, selected profile, generated artifact, and file hashes. It shows tool choices and relevant settings found in the generated G-code. Review the output against your actual printer and material before printing. A complete slice shows that FreeCAD and OrcaSlicer produced a file. The report does not establish physical printer behavior.

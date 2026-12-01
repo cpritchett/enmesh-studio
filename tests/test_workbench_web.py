@@ -142,6 +142,15 @@ class WebMilestoneTests(unittest.TestCase):
         finally:
             recovered.close()
 
+    def test_proxy_requires_matching_peer_host_and_origin(self):
+        self.server.public_origin = "https://studio.example"
+        headers = {"Host": "studio.example", "Origin": "https://studio.example", "Content-Type": "application/json"}
+        self.server.trusted_proxy = "192.0.2.1"
+        self.assertEqual(self.request("GET", "/api/projects", headers=headers)[0], 403)
+        self.server.trusted_proxy = "127.0.0.1"
+        self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers=headers)[0], 201)
+        self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers={**headers, "Origin": "https://other.example"})[0], 403)
+
     def test_origin_host_and_upload_limits(self):
         self.assertEqual(self.request("GET", "/api/profiles")[0], 200)
         self.assertEqual(self.request("GET", "/", headers={"Host": "external.example"})[0], 403)
