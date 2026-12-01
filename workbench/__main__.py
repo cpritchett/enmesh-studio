@@ -3,11 +3,11 @@
 import argparse
 from pathlib import Path
 
-from .web import serve
+from .web import APP_NAME, serve
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the local print preparation interface")
+    parser = argparse.ArgumentParser(description=f"Run {APP_NAME} on this computer")
     parser.add_argument("--profiles", type=Path, required=True, help="JSON file with local slicer profiles")
     parser.add_argument("--data-dir", type=Path, required=True, help="Directory for private jobs")
     parser.add_argument("--freecad", required=True, help="Path to FreeCADCmd")

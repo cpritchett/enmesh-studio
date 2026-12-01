@@ -20,7 +20,7 @@ from .adviser import AdviserError, configure_status
 from .pipeline import run_job
 from .projects import ProjectStore
 
-APP_NAME = "Model review"
+APP_NAME = "Enmesh Studio"
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
 PROFILE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")

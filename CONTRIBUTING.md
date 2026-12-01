@@ -1,6 +1,6 @@
-# Contributing
+# Contributing to Enmesh Studio
 
-This repository is a public fork of [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1). Contributions to the application and its documentation are welcome. Read [the license](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md), and [AI use policy](AI_POLICY.md) before you submit a change.
+Enmesh Studio is a public fork of [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1). Contributions to the application and its documentation are welcome. Read [the license](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md), and [AI use policy](AI_POLICY.md) before you submit a change.
 
 ## Discuss and build
 

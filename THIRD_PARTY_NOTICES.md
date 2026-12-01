@@ -2,7 +2,7 @@
 
 ## Original fork source
 
-This project derives from [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1) by PermissionWest9850. The original repository established the local FreeCAD export and OrcaSlicer command workflow. Retained or adapted source and documentation carry the original MIT copyright and permission notice in [LICENSE](LICENSE). New application code uses that license unless a file states another license. Keep the original notice with substantial copies of inherited files.
+Enmesh Studio derives from [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1) by PermissionWest9850. The original repository established the local FreeCAD export and OrcaSlicer command workflow. Retained or adapted source and documentation carry the original MIT copyright and permission notice in [LICENSE](LICENSE). New application code uses that license unless a file states another license. Keep the original notice with substantial copies of inherited files.
 
 ## FreeCAD
 

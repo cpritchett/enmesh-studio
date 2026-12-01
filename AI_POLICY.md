@@ -1,4 +1,4 @@
-# AI use in contributions
+# AI use in Enmesh Studio contributions
 
 AI-assisted contributions are welcome. The contributor remains responsible for the code, tests, documentation, attribution, and rights to submit the material.
 

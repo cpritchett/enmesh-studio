@@ -1,4 +1,4 @@
-# Local model preparation
+# Enmesh Studio design
 
 The first release accepts a trusted FreeCAD document and applies one named slicing profile. It exports geometry, runs the installed OrcaSlicer, and presents a downloadable artifact with a report. The report records the source, settings and output hashes, executable tool selections, and temperature instructions. Unknown observations stay unknown. A completed slice is ready for review.
 

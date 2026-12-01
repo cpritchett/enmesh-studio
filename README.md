@@ -1,8 +1,8 @@
-# 3D print preparation
+# Enmesh Studio
 
 Describe a rectangular part in the browser or upload a FreeCAD document. The assistant asks for dimensions. FreeCAD builds the model on your computer. Review its dimensions, ask for changes, and choose a revision to slice with OrcaSlicer. Each slice includes downloadable G-code and a review report.
 
-The project builds on [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1) by PermissionWest9850. The original project established the FreeCAD export and Orca command sequence. This fork adds a local web interface and stores each job's source, selected preset references, generated file, and review result. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+Enmesh Studio builds on [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1) by PermissionWest9850. The original project established the FreeCAD export and Orca command sequence. This fork adds a local web interface and stores each job's source, selected preset references, generated file, and review result. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Current workflow
 
