@@ -8,15 +8,15 @@ A profile has an ID, a display name, and three settings files: machine, process 
 
 This split follows the native Orca machine, process and filament presets. Printbuddy also keeps connection and provider settings on a printer instance. When a hardware connection is added, its capabilities can be discovered independently of the slicer preset. [Orca preset design](https://github.com/OrcaSlicer/OrcaSlicer/wiki/how_to_create_profiles) · [Printbuddy printer model](https://github.com/vmhomelab/printbuddy/blob/v0.2.5.5/backend/app/models/printer.py)
 
-## Next milestone: design a part in the browser
+## Design a part in the browser
 
-The planned entry point is a conversation beside a dimensioned model preview. A user can describe a part, change its dimensions by asking, and select a revision to slice. FreeCAD produces the editable document locally. Uploading an existing document remains available.
+The browser displays a conversation beside a dimensioned model preview. A user can describe a part, change its dimensions by asking, and select a revision to slice. FreeCAD produces the editable document locally. Uploading an existing document remains available.
 
 For example, the user asks for a 60 × 24 × 4 mm mounting plate with two 4 mm through-holes. The assistant asks for the hole spacing because it affects fit. The user specifies 40 mm center to center, with the pair centered on the plate. The preview shows the dimensions and hole centers. “Make it 6 mm thick” creates a new revision and keeps both holes through the plate.
 
-The first implementation can support a rectangular plate with holes. The assistant translates intent into named, unit-bearing parameters. A local builder validates those parameters, creates the solid, and returns its measured dimensions and preview. An unsupported shape or a hole outside the solid produces a specific explanation. Each successful edit saves the parameters, the editable document, and its parent revision. A failed edit leaves the last usable revision available.
+The builder supports a rectangular plate with zero or two holes. The assistant translates intent into named, unit-bearing parameters. A local builder validates those parameters, creates the solid, and returns its measured dimensions and preview. An unsupported shape or a hole outside the solid produces a specific explanation. Each successful edit saves the parameters, the editable document, and its parent revision. A failed edit leaves the last usable revision available.
 
-The owner configures a model provider and API key on the server. The assistant receives the request, supported operations, selected revision and measured results. The model files and credentials stay on the host. The UI offers the generated model for download and a Slice action for the selected revision. The existing worker records the exact document hash in the review.
+The owner supplies an OpenAI key on the server. The assistant receives the supported operations, recent conversation, and dimensions of the selected revision. The model files and credentials stay on the host. The UI offers the generated model for download and a Slice action for the selected revision. The existing worker records the exact document hash in the review.
 
 Acceptance requires an end-to-end browser test from an empty project. Create the plate, change its thickness, and inspect both saved documents with FreeCAD. Measure the hole diameters and spacing in both revisions. Slice the selected revision and match the review's source hash to its document. Repeat with a failed edit and confirm the previous revision is still usable.
 

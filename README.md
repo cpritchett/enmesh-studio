@@ -1,6 +1,6 @@
 # 3D print preparation
 
-This public fork turns a local FreeCAD model into a sliced file and a review report in a browser. The first milestone imports a `.FCStd` file and exports its geometry through FreeCAD. It slices the model with OrcaSlicer. You can inspect and download the result. The application runs on the same computer as those programs. It does not require a printer connection for this workflow.
+Describe a rectangular part in the browser or upload a FreeCAD document. The assistant asks for dimensions. FreeCAD builds the model on your computer. Review its dimensions, ask for changes, and choose a revision to slice with OrcaSlicer. Each slice includes downloadable G-code and a review report.
 
 The project builds on [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1) by PermissionWest9850. The original project established the FreeCAD export and Orca command sequence. This fork adds a local web interface and stores each job's source, selected preset references, generated file, and review result. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -61,9 +61,16 @@ The report identifies the source file, selected profile, generated artifact, and
 
 A failed export or slice remains visible in its job record. Retry a transient failure with the saved source and preset snapshots. For a changed model or preset, submit a new job. The first milestone stops at a downloadable reviewed file. Future printer and material integrations will use separate hardware tests.
 
-## Planned browser assistant
+## Design a part with the assistant
 
-The next milestone starts with a description of the part. The assistant will ask for missing dimensions, show a model preview, and let you revise the part before slicing. External agent access through MCP is a later phase. [Planned workflow and acceptance test](docs/design.md#next-milestone-design-a-part-in-the-browser)
+Set `OPENAI_API_KEY` in the server environment before you start the application. You can supply the key from your password manager. The assistant uses `gpt-4.1-mini` by default. To select another OpenAI model that supports structured outputs, set `OPENAI_MODEL`.
+
+1. Open the local interface and describe a rectangular plate. Include the length, width, and thickness.
+2. For two holes, give their diameter and center spacing. The builder places the pair along the length and centers it on the plate.
+3. Review the measured top view and the thickness. Ask for a change to create another editable revision.
+4. Select a revision and slicer profile. Choose **Slice this revision** to produce its review and G-code.
+
+The assistant supports plain plates and plates with two circular through holes. OpenAI receives the recent conversation and the selected dimensions. FreeCAD documents, printer profiles, and G-code stay on the server. You can use the upload workflow without an API key. [Design scope](docs/design.md)
 
 ## Development and credit
 

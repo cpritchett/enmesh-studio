@@ -16,7 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from .adviser import AdviserError, configure_status
 from .pipeline import run_job
+from .projects import ProjectStore
 
 APP_NAME = "Model review"
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
@@ -143,7 +145,7 @@ class JobStore:
                 pass
         return sorted(jobs, key=lambda item: item.get("created_at", ""), reverse=True)
 
-    def create(self, file_name: str, source_bytes: bytes, profile_id: str) -> dict:
+    def create(self, file_name: str, source_bytes: bytes, profile_id: str, *, source_revision: dict | None = None) -> dict:
         if profile_id not in self.profiles:
             raise ValueError("Unknown profile")
         if (
@@ -178,7 +180,10 @@ class JobStore:
             "status": "queued",
             "created_at": _timestamp(),
             "updated_at": _timestamp(),
+            "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
         }
+        if source_revision is not None:
+            job["source_revision"] = source_revision
         with self.lock:
             _write_json(path / "job.json", job)
         self.executor.submit(self._process, identifier)
@@ -241,6 +246,7 @@ class LocalServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], store: JobStore):
         super().__init__(address, LocalHandler)
         self.store = store
+        self.projects = ProjectStore(store.data_dir, store.freecad)
 
 
 class LocalHandler(BaseHTTPRequestHandler):
@@ -277,6 +283,23 @@ class LocalHandler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"error": message})
 
+    def _json_body(self) -> dict:
+        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            raise ValueError("Use a JSON request")
+        try:
+            size = int(self.headers.get("Content-Length", ""))
+        except ValueError as exc:
+            raise ValueError("JSON request length is required") from exc
+        if size < 2 or size > 32 * 1024:
+            raise ValueError("JSON request must be between 2 bytes and 32 KiB")
+        try:
+            value = json.loads(self.rfile.read(size))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("Invalid JSON request") from exc
+        if not isinstance(value, dict):
+            raise ValueError("JSON request must be an object")
+        return value
+
     def do_GET(self) -> None:
         if not self._allowed():
             return
@@ -288,6 +311,33 @@ class LocalHandler(BaseHTTPRequestHandler):
             self._json(200, [{"id": p["id"], "name": p["name"]} for p in self.server.store.profiles.values()])
         elif path == "/api/jobs":
             self._json(200, self.server.store.list())
+        elif path == "/api/assistant":
+            self._json(200, configure_status())
+        elif path == "/api/projects":
+            self._json(200, self.server.projects.list())
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}", path):
+            try:
+                self._json(200, self.server.projects.get(path.rsplit("/", 1)[-1]))
+            except FileNotFoundError:
+                self._error(404, "Project not found")
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/model", path):
+            parts = path.split("/")
+            try:
+                content = self.server.projects.model_bytes(parts[3], parts[5])
+            except FileNotFoundError:
+                self._error(404, "Revision not found")
+                return
+            except ValueError as exc:
+                self._error(409, str(exc))
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{parts[5]}.FCStd"')
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(content)
         else:
             match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})(/gcode)?", path)
             if match is None:
@@ -317,7 +367,44 @@ class LocalHandler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         path = urlsplit(self.path).path
-        if path == "/api/jobs":
+        if path == "/api/projects":
+            try:
+                request = self._json_body()
+                if request:
+                    raise ValueError("Create a project with an empty JSON object")
+                self._json(201, self.server.projects.create())
+            except ValueError as exc:
+                self._error(400, str(exc))
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/messages", path):
+            identifier = path.split("/")[3]
+            try:
+                request = self._json_body()
+                if set(request) != {"message", "revision_id"}:
+                    raise ValueError("Provide message and revision_id")
+                self._json(200, self.server.projects.add_message(identifier, request["message"], request["revision_id"]))
+            except FileNotFoundError:
+                self._error(404, "Project not found")
+            except ValueError as exc:
+                self._error(400, str(exc))
+            except AdviserError as exc:
+                self._error(502, str(exc))
+            except Exception:
+                self._error(502, "The assistant is unavailable. Please retry this message.")
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/slice", path):
+            parts = path.split("/")
+            try:
+                request = self._json_body()
+                if set(request) != {"profile_id"} or not isinstance(request["profile_id"], str):
+                    raise ValueError("Provide a profile_id")
+                content = self.server.projects.model_bytes(parts[3], parts[5])
+                job = self.server.store.create("model.FCStd", content, request["profile_id"],
+                                               source_revision={"project_id": parts[3], "revision_id": parts[5]})
+                self._json(202, job)
+            except FileNotFoundError:
+                self._error(404, "Revision not found")
+            except ValueError as exc:
+                self._error(400, str(exc))
+        elif path == "/api/jobs":
             if self.headers.get("Content-Type") != "application/octet-stream":
                 self._error(415, "Use a FreeCAD file upload")
                 return

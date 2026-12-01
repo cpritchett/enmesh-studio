@@ -1,0 +1,130 @@
+"""Project history, revision isolation, and slicing API checks."""
+
+import hashlib
+import http.client
+import json
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from workbench.projects import ProjectStore
+from workbench.web import JobStore, LocalServer, _load_profiles
+
+
+class ProjectApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        files = {}
+        for name in ("machine", "process", "filament"):
+            file = self.root / f"{name}.json"
+            file.write_text('{"name":"example"}')
+            files[name] = str(file)
+        profiles = self.root / "profiles.json"
+        profiles.write_text(json.dumps([{"id": "example", "name": "Example", **files}]))
+        self.store = JobStore(self.root / "jobs", _load_profiles(profiles), "freecad", "orca")
+        self.server = LocalServer(("127.0.0.1", 0), self.store)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.store.close)
+
+    def request(self, method, path, payload=None, *, origin=True, content_type="application/json"):
+        headers = {"Host": f"127.0.0.1:{self.server.server_port}"}
+        if method == "POST":
+            if origin:
+                headers["Origin"] = f"http://127.0.0.1:{self.server.server_port}"
+            headers["Content-Type"] = content_type
+        body = json.dumps(payload).encode() if payload is not None else None
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        content = response.read()
+        status = response.status
+        conn.close()
+        return status, json.loads(content) if response.getheader("Content-Type", "").startswith("application/json") else content
+
+    def test_conversation_revisions_failure_and_slice_binding(self):
+        def advise(messages, revision):
+            text = messages[-1]["content"]
+            if text == "Need dimensions":
+                return {"kind": "question", "message": "What size?", "params": None}
+            if text == "Bad edit":
+                return {"kind": "build", "message": "Updated.", "params": {"bad": True}}
+            return {"kind": "build", "message": "Preview ready.", "params": {"width": 20 if revision is None else 30}}
+
+        def build(folder, params, *, freecad):
+            if params.get("bad"):
+                raise ValueError("Width must be positive")
+            (folder / "model.FCStd").write_bytes(b"FCStd " + str(params["width"]).encode())
+            return {"width_mm": params["width"]}
+
+        self.server.projects._advise_fn = advise
+        self.server.projects._build_fn = build
+        status, project = self.request("POST", "/api/projects", {})
+        self.assertEqual(status, 201)
+        pid = project["id"]
+        self.assertEqual(len(pid), 32)
+        status, project = self.request("POST", f"/api/projects/{pid}/messages", {"message": "Need dimensions", "revision_id": None})
+        self.assertEqual(status, 200)
+        self.assertEqual(project["messages"][-1]["content"], "What size?")
+        self.assertEqual(project["revisions"], [])
+        status, project = self.request("POST", f"/api/projects/{pid}/messages", {"message": "Make a part", "revision_id": None})
+        self.assertEqual(status, 200)
+        first = project["revisions"][0]
+        self.assertIsNone(first["parent_id"])
+        self.assertEqual(first["source_sha256"], hashlib.sha256(b"FCStd 20").hexdigest())
+        status, project = self.request("POST", f"/api/projects/{pid}/messages", {"message": "Bad edit", "revision_id": first["id"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(len(project["revisions"]), 1)
+        self.assertIn("Width must be positive", project["messages"][-1]["content"])
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}/revisions/{first['id']}/model"), (200, b"FCStd 20"))
+        status, project = self.request("POST", f"/api/projects/{pid}/messages", {"message": "Make wider", "revision_id": first["id"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(project["revisions"][-1]["parent_id"], first["id"])
+        self.assertEqual(self.request("GET", "/api/projects")[1][0]["revision_count"], 2)
+        self.assertEqual(ProjectStore(self.root / "jobs", "freecad").get(pid)["messages"], project["messages"])
+
+        def fake_run(job_dir, source, profile, *, freecad, orca):
+            self.assertEqual(source.read_bytes(), b"FCStd 20")
+            (job_dir / "output.gcode").write_bytes(b"G1 X1\n")
+            return {"source": {"sha256": hashlib.sha256(source.read_bytes()).hexdigest()}, "review": {}}
+        with patch("workbench.web.run_job", side_effect=fake_run):
+            status, job = self.request("POST", f"/api/projects/{pid}/revisions/{first['id']}/slice", {"profile_id": "example"})
+            self.assertEqual(status, 202)
+            for _ in range(100):
+                _, final = self.request("GET", f"/api/jobs/{job['id']}")
+                if final["status"] == "ready":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(final["status"], "ready")
+        self.assertEqual(job["source_revision"], {"project_id": pid, "revision_id": first["id"]})
+        self.assertEqual(job["source_sha256"], first["source_sha256"])
+
+    def test_provider_failure_can_retry_and_requests_are_validated(self):
+        status, project = self.request("POST", "/api/projects", {})
+        self.assertEqual(status, 201)
+        pid = project["id"]
+        self.server.projects._advise_fn = lambda messages, revision: (_ for _ in ()).throw(RuntimeError("provider offline"))
+        status, response = self.request("POST", f"/api/projects/{pid}/messages", {"message": "A part", "revision_id": None})
+        self.assertEqual(status, 502)
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}")[1]["messages"], [])
+        self.server.projects._advise_fn = lambda messages, revision: {"kind": "unsupported", "message": "Use a supported shape.", "params": None}
+        status, response = self.request("POST", f"/api/projects/{pid}/messages", {"message": "A part", "revision_id": None})
+        self.assertEqual(status, 200)
+        self.assertEqual(len(response["messages"]), 2)
+        self.assertEqual(self.request("POST", "/api/projects", {}, origin=False)[0], 403)
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/messages", {"message": "", "revision_id": None})[0], 400)
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/messages", {"message": "x", "revision_id": "a" * 32})[0], 400)
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/revisions/{'a' * 32}/slice", {"profile_id": "example"})[0], 404)
+        self.assertEqual(self.request("GET", f"/api/projects/{'a' * 32}")[0], 404)
+        self.assertEqual(self.request("GET", f"/api/projects/../{pid}")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

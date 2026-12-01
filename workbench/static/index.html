@@ -8,7 +8,7 @@
     :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0c171a; color: #e8f1ed; }
     * { box-sizing: border-box; }
     body { margin: 0; }
-    button, select, input { font: inherit; }
+    button, select, input, textarea { font: inherit; }
     button { cursor: pointer; }
     .shell { max-width: 1220px; margin: auto; min-height: 100vh; display: grid; grid-template-columns: 260px minmax(0,1fr); }
     aside { background: #142426; border-right: 1px solid #304346; padding: 28px 18px; }
@@ -19,18 +19,22 @@
     .jobs button { width: 100%; color: #c7d8d2; text-align: left; background: transparent; border: 0; border-radius: 10px; padding: 12px; }
     .jobs button:hover, .jobs button.active { background: #263e3c; }
     .jobs small { color: #9db4ae; display: block; margin-top: 4px; }
+    .project-list { margin-top: 20px; }
     main { min-width: 0; padding: 32px; }
     h1 { font-size: clamp(27px, 3vw, 36px); letter-spacing: -.05em; margin: 4px 0 22px; }
     h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; }
     p { line-height: 1.55; }
     .grid { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(280px,.9fr); gap: 17px; align-items: start; }
+    .design-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 17px; margin-bottom: 17px; }
     .stack { display: grid; gap: 17px; }
     .card { border: 1px solid #334a49; background: #17282a; border-radius: 15px; overflow: hidden; }
     .card h2 { padding: 16px 18px; border-bottom: 1px solid #304644; }
     .cardbody { padding: 18px; }
     .field { display: grid; gap: 7px; margin-bottom: 16px; }
     label { color: #c7d9d1; font-size: 13px; font-weight: 650; }
-    select, input[type=file] { width: 100%; background: #0e1d1e; color: #f0f6f1; border: 1px solid #4b6863; border-radius: 9px; padding: 11px; min-height: 43px; }
+    select, input[type=file], textarea { width: 100%; background: #0e1d1e; color: #f0f6f1; border: 1px solid #4b6863; border-radius: 9px; padding: 11px; min-height: 43px; }
+    textarea { min-height: 96px; resize: vertical; line-height: 1.45; }
+    :focus-visible { outline: 3px solid #e8c777; outline-offset: 2px; }
     button.primary, a.primary { background: #bbefcb; color: #11271d; border: 1px solid #bbefcb; font-weight: 750; padding: 11px 16px; border-radius: 9px; text-decoration: none; display: inline-block; }
     button.secondary { background: #29403d; color: #e7f4eb; border: 1px solid #49635f; font-weight: 650; padding: 10px 15px; border-radius: 9px; }
     button:disabled { opacity: .48; cursor: not-allowed; }
@@ -44,10 +48,27 @@
     .pair span:first-child { color: #9fb8b0; }
     .pair span:last-child { text-align: right; overflow-wrap: anywhere; }
     .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
+    .cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 18px; border-bottom: 1px solid #304644; }
+    .cardhead h2 { padding: 0; border: 0; }
+    .messages { display: grid; gap: 11px; max-height: 390px; min-height: 180px; overflow-y: auto; padding: 18px; align-content: start; }
+    .message { max-width: 94%; padding: 10px 13px; border-radius: 12px; background: #29403d; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: 14px; }
+    .message.user { justify-self: end; background: #3a5144; }
+    .message small { display: block; color: #a9c5ba; font-size: 11px; font-weight: 750; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .06em; }
+    .composer { padding: 0 18px 18px; }
+    .composer .actions { margin-top: 9px; }
+    .preview { width: 100%; background: #102022; border: 1px solid #304644; border-radius: 10px; display: block; }
+    .preview text { fill: #e8f1ed; font: 13px system-ui, sans-serif; }
+    .preview .dimension { stroke: #a8d9b7; stroke-width: 1.5; }
+    .preview .part { fill: #35655b; stroke: #bbefcb; stroke-width: 2; }
+    .preview .hole { fill: #102022; stroke: #bbefcb; stroke-width: 2; }
+    .preview .center { stroke: #e8c777; stroke-width: 1; stroke-dasharray: 4 4; }
+    .preview-empty { min-height: 240px; display: grid; place-items: center; text-align: center; padding: 20px; background: #102022; border: 1px solid #304644; border-radius: 10px; }
+    .measurement-list { margin-top: 12px; }
     .finding { border-left: 3px solid #cba972; padding: 8px 12px; background: #233431; margin: 8px 0; border-radius: 3px 7px 7px 3px; font-size: 13px; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: #102022; border-radius: 8px; padding: 12px; color: #c5ded3; font-size: 12px; }
     .hidden { display: none !important; }
     #notice { min-height: 22px; margin: 10px 0 0; color: #f6d098; }
+    @media(max-width: 1000px) { .design-grid { grid-template-columns: 1fr; } }
     @media(max-width: 900px) { .shell { grid-template-columns: 190px minmax(0,1fr); } main { padding: 22px; } .grid { grid-template-columns: 1fr; } }
     @media(max-width: 620px) { .shell { display: block; } aside { border-right: 0; border-bottom: 1px solid #304346; padding: 15px; } .brand { margin: 0 0 12px; } .jobs { display: flex; overflow-x: auto; } .jobs button { flex: 0 0 170px; } main { padding: 17px 14px 35px; } }
   </style>
@@ -56,12 +77,37 @@
 <div class="shell">
   <aside>
     <div class="brand"><span aria-hidden="true">M</span>__APP_NAME__</div>
-    <div class="overline">Jobs</div>
+    <div class="overline">Designs</div>
+    <div class="jobs" id="projects" aria-label="Saved designs"></div>
+    <div class="project-list"><button type="button" class="secondary" id="newProject">New design</button></div>
+    <div class="project-list overline">Jobs</div>
     <div class="jobs" id="jobs" aria-label="Saved jobs"></div>
   </aside>
   <main>
     <div class="overline">Local print preparation</div>
     <h1>Prepare a print</h1>
+    <div class="design-grid">
+      <section class="card" aria-labelledby="assistantHeading">
+        <div class="cardhead"><h2 id="assistantHeading">Design assistant</h2><span class="muted" id="assistantState" role="status">Checking setup…</span></div>
+        <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Design conversation"><p class="muted">Describe a simple plate to start a design.</p></div>
+        <form id="messageForm" class="composer">
+          <label for="message">Describe a part or a change</label>
+          <textarea id="message" required placeholder="Make a 60 × 30 × 4 mm plate with two 5 mm mounting holes 40 mm apart"></textarea>
+          <div class="actions"><button type="submit" class="primary" id="sendMessage">Send</button></div>
+          <p class="hint">Review measured geometry before slicing. The assistant can revise the selected design.</p>
+          <div id="assistantNotice" role="alert" aria-live="assertive"></div>
+        </form>
+      </section>
+      <section class="card" aria-labelledby="previewHeading">
+        <h2 id="previewHeading">Measured preview</h2>
+        <div class="cardbody">
+          <div class="field"><label for="revision">Revision</label><select id="revision" disabled><option>No revision yet</option></select></div>
+          <div id="geometry"><div class="preview-empty muted">A measured preview appears when the assistant creates a model.</div></div>
+          <div class="actions"><a id="downloadModel" class="primary hidden">Download FreeCAD model</a><button type="button" id="sliceRevision" class="secondary" disabled>Slice this revision</button></div>
+          <div id="revisionNotice" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+    </div>
     <div class="grid">
       <div class="stack">
         <section class="card" aria-labelledby="prepareHeading">
@@ -97,6 +143,19 @@
   const evidenceNode = document.getElementById('evidence');
   const noticeNode = document.getElementById('notice');
   const form = document.getElementById('uploadForm');
+  const projectsNode = document.getElementById('projects');
+  const messagesNode = document.getElementById('messages');
+  const geometryNode = document.getElementById('geometry');
+  const revisionSelect = document.getElementById('revision');
+  const assistantNotice = document.getElementById('assistantNotice');
+  const revisionNotice = document.getElementById('revisionNotice');
+  const messageForm = document.getElementById('messageForm');
+  const sendButton = document.getElementById('sendMessage');
+  const sliceRevisionButton = document.getElementById('sliceRevision');
+  const downloadModel = document.getElementById('downloadModel');
+  let currentProject = null;
+  let selectedRevision = null;
+  let assistantConfigured = false;
   let selectedJob = null;
   let refreshTimer = null;
 
@@ -128,6 +187,184 @@
     h.textContent = text;
     parent.append(h);
   }
+  function formatMm(value) {
+    return Number(value).toLocaleString(undefined, {maximumFractionDigits: 2}) + ' mm';
+  }
+  function svgElement(name, attributes = {}, content) {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
+    if (content != null) element.textContent = content;
+    return element;
+  }
+  function preview(measurements) {
+    geometryNode.replaceChildren();
+    if (!measurements) {
+      const empty = document.createElement('div');
+      empty.className = 'preview-empty muted';
+      empty.textContent = 'A measured preview appears when the assistant creates a model.';
+      geometryNode.append(empty);
+      return;
+    }
+    const m = measurements;
+    const length = Number(m.length_mm);
+    const width = Number(m.width_mm);
+    const thickness = Number(m.thickness_mm);
+    if (![length, width, thickness].every(v => Number.isFinite(v) && v > 0)) {
+      paragraph(geometryNode, 'The server did not return valid measurements for this revision.', 'finding');
+      return;
+    }
+    const scale = Math.min(410 / length, 220 / width);
+    const w = length * scale;
+    const h = width * scale;
+    const x = (560 - w) / 2 + 20;
+    const y = (290 - h) / 2 + 35;
+    const svg = svgElement('svg', {class: 'preview', viewBox: '0 0 600 390', role: 'img', 'aria-labelledby': 'previewTitle previewDescription'});
+    svg.append(svgElement('title', {id: 'previewTitle'}, 'Measured top view of plate'));
+    svg.append(svgElement('desc', {id: 'previewDescription'}, `${formatMm(length)} long, ${formatMm(width)} wide, ${formatMm(thickness)} thick, ${Number(m.hole_count) || 0} through holes.`));
+    const line = (x1, y1, x2, y2, className = 'dimension') => svg.append(svgElement('line', {x1, y1, x2, y2, class: className}));
+    const label = (value, tx, ty, extra = {}) => svg.append(svgElement('text', {x: tx, y: ty, ...extra}, value));
+    svg.append(svgElement('rect', {x, y, width: w, height: h, rx: 2, class: 'part'}));
+    const centers = Array.isArray(m.centers_mm) ? m.centers_mm : [];
+    for (const center of centers) {
+      if (!Array.isArray(center) || center.length !== 2 || !center.every(v => Number.isFinite(Number(v)))) continue;
+      const cx = x + Number(center[0]) * scale;
+      const cy = y + h - Number(center[1]) * scale;
+      const radius = Math.max(3, Number(m.hole_diameter_mm || 0) * scale / 2);
+      svg.append(svgElement('circle', {cx, cy, r: radius, class: 'hole'}));
+      line(cx - 9, cy, cx + 9, cy, 'center');
+      line(cx, cy - 9, cx, cy + 9, 'center');
+    }
+    const dimensionY = y + h + 28;
+    line(x, y + h + 5, x, dimensionY + 5);
+    line(x + w, y + h + 5, x + w, dimensionY + 5);
+    line(x, dimensionY, x + w, dimensionY);
+    label(formatMm(length), x + w / 2, dimensionY - 6, {'text-anchor': 'middle'});
+    const dimensionX = x - 27;
+    line(x - 5, y, dimensionX - 5, y);
+    line(x - 5, y + h, dimensionX - 5, y + h);
+    line(dimensionX, y, dimensionX, y + h);
+    label(formatMm(width), dimensionX - 8, y + h / 2, {transform: `rotate(-90 ${dimensionX - 8} ${y + h / 2})`, 'text-anchor': 'middle'});
+    if (centers.length === 2 && Number.isFinite(Number(m.hole_spacing_mm))) {
+      const a = x + Number(centers[0][0]) * scale;
+      const b = x + Number(centers[1][0]) * scale;
+      const cy = y + h - Number(centers[0][1]) * scale;
+      const guideY = Math.max(31, y - 23);
+      line(a, cy - 7, a, guideY);
+      line(b, cy - 7, b, guideY);
+      line(a, guideY, b, guideY);
+      label('Centers ' + formatMm(m.hole_spacing_mm), (a + b) / 2, guideY - 7, {'text-anchor': 'middle'});
+    }
+    label('Top view · thickness ' + formatMm(thickness), 300, 376, {'text-anchor': 'middle'});
+    geometryNode.append(svg);
+    const list = document.createElement('div');
+    list.className = 'measurement-list';
+    line(list, 'Length × width × thickness', `${formatMm(length)} × ${formatMm(width)} × ${formatMm(thickness)}`);
+    line(list, 'Through holes', Number(m.hole_count) || 0);
+    if (Number(m.hole_count) > 0) line(list, 'Hole diameter', formatMm(m.hole_diameter_mm));
+    if (Number(m.hole_count) === 2) line(list, 'Center spacing', formatMm(m.hole_spacing_mm));
+    geometryNode.append(list);
+  }
+  function renderProject(project, preferredRevision) {
+    currentProject = project;
+    assistantNotice.textContent = '';
+    const messages = Array.isArray(project.messages) ? project.messages : [];
+    messagesNode.replaceChildren();
+    if (!messages.length) paragraph(messagesNode, 'Describe a simple plate to start a design.', 'muted');
+    for (const item of messages) {
+      const bubble = document.createElement('div');
+      bubble.className = 'message ' + (item.role === 'user' ? 'user' : 'assistant');
+      const role = document.createElement('small');
+      role.textContent = item.role === 'user' ? 'You' : 'Assistant';
+      bubble.append(role, document.createTextNode(String(item.content || '')));
+      messagesNode.append(bubble);
+    }
+    messagesNode.scrollTop = messagesNode.scrollHeight;
+    const revisions = Array.isArray(project.revisions) ? project.revisions : [];
+    revisionSelect.replaceChildren();
+    if (!revisions.length) {
+      revisionSelect.append(new Option('No revision yet', ''));
+      revisionSelect.disabled = true;
+    } else {
+      revisions.forEach((revision, index) => revisionSelect.append(new Option(`Revision ${index + 1}`, revision.id)));
+      revisionSelect.disabled = false;
+    }
+    selectedRevision = revisions.find(revision => revision.id === preferredRevision) || revisions[revisions.length - 1] || null;
+    revisionSelect.value = selectedRevision ? selectedRevision.id : '';
+    preview(selectedRevision && selectedRevision.measurements);
+    downloadModel.classList.toggle('hidden', !selectedRevision);
+    if (selectedRevision) downloadModel.href = `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/model`;
+    sliceRevisionButton.disabled = !selectedRevision || !document.getElementById('profile').value;
+    revisionNotice.textContent = '';
+    projectsNode.querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.project === project.id));
+  }
+  async function refreshProjects() {
+    const projects = await request('/api/projects');
+    projectsNode.replaceChildren();
+    for (const project of projects) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.project = project.id;
+      button.textContent = project.name || project.preview || `Design ${String(project.id).slice(0, 8)}`;
+      button.onclick = () => loadProject(project.id).catch(error => { assistantNotice.textContent = error.message; });
+      projectsNode.append(button);
+    }
+    if (currentProject) projectsNode.querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.project === currentProject.id));
+  }
+  async function loadProject(id) {
+    const project = await request(`/api/projects/${encodeURIComponent(id)}`);
+    renderProject(project);
+  }
+  document.getElementById('newProject').onclick = async () => {
+    assistantNotice.textContent = '';
+    try {
+      const project = await request('/api/projects', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      renderProject(project);
+      await refreshProjects();
+      document.getElementById('message').focus();
+    } catch (error) { assistantNotice.textContent = error.message; }
+  };
+  revisionSelect.onchange = () => {
+    if (currentProject) renderProject(currentProject, revisionSelect.value);
+  };
+  messageForm.onsubmit = async event => {
+    event.preventDefault();
+    if (!assistantConfigured) { assistantNotice.textContent = 'Configure an API key to use the design assistant.'; return; }
+    const input = document.getElementById('message');
+    const message = input.value.trim();
+    if (!message) return;
+    sendButton.disabled = true;
+    assistantNotice.textContent = 'Working on the design…';
+    try {
+      if (!currentProject) {
+        currentProject = await request('/api/projects', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+        await refreshProjects();
+      }
+      const project = await request(`/api/projects/${encodeURIComponent(currentProject.id)}/messages`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({message, revision_id: selectedRevision ? selectedRevision.id : null})
+      });
+      input.value = '';
+      renderProject(project);
+      await refreshProjects();
+    } catch (error) { assistantNotice.textContent = error.message; }
+    finally { sendButton.disabled = false; }
+  };
+  sliceRevisionButton.onclick = async () => {
+    if (!currentProject || !selectedRevision) return;
+    sliceRevisionButton.disabled = true;
+    revisionNotice.textContent = 'Queuing slice…';
+    try {
+      const job = await request(`/api/projects/${encodeURIComponent(currentProject.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/slice`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({profile_id: document.getElementById('profile').value})
+      });
+      selectedJob = job.id;
+      revisionNotice.textContent = 'Slice queued. The job review will update below.';
+      await refresh();
+      document.getElementById('reviewCard').scrollIntoView({behavior: 'smooth', block: 'start'});
+    } catch (error) { revisionNotice.textContent = error.message; }
+    finally { sliceRevisionButton.disabled = false; }
+  };
   function renderJob(job) {
     selectedJob = job.id;
     if (job.status === 'ready') noticeNode.textContent = '';
@@ -242,6 +479,17 @@
       }
       await refresh();
     } catch (error) { noticeNode.textContent = error.message; }
+    try {
+      const assistant = await request('/api/assistant');
+      assistantConfigured = Boolean(assistant.configured);
+      document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : 'API key needed';
+      sendButton.disabled = !assistantConfigured;
+      await refreshProjects();
+    } catch (error) {
+      document.getElementById('assistantState').textContent = 'Unavailable';
+      sendButton.disabled = true;
+      assistantNotice.textContent = error.message;
+    }
   }
   initialize();
 })();

@@ -41,10 +41,12 @@ def _digest(path: Path) -> str:
 
 
 def _run(command: list[str], *, env: dict[str, str] | None = None, timeout: int) -> None:
+    child_env = dict(os.environ if env is None else env)
+    child_env.pop("OPENAI_API_KEY", None)
     try:
         completed = subprocess.run(
             command,
-            env=env,
+            env=child_env,
             capture_output=True,
             text=True,
             errors="replace",
