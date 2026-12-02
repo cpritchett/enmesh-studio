@@ -194,6 +194,47 @@ with sync_playwright() as playwright:
         expect(workspace).not_to_contain_text('G-code ready.')
         assert not errors, errors
         screen.close()
+    # A session can expire before project creation or before the assistant run starts.
+    for with_revision in (False, True):
+        runs.clear()
+        recovery = browser.new_page(**playwright.devices['iPhone 13'])
+        recovery.route('**/api/**', respond)
+        url = f'http://127.0.0.1:{server.server_port}/index.html'
+        if with_revision:
+            url += '?design=plate&rev=one'
+        recovery.goto(url)
+        expect(recovery.locator('#assistantState')).to_contain_text('Ready')
+        if with_revision:
+            expect(recovery.locator('#revision')).to_have_value('one')
+        draft = 'Widen the foot' if with_revision else 'Make a support foot'
+        editor = recovery.locator('#message')
+        editor.fill(draft)
+        endpoint = '**/api/projects/plate/runs' if with_revision else '**/api/projects'
+        def reject_submission(route):
+            if route.request.method == 'POST':
+                route.fulfill(status=401, json={'error': 'Sign in to Enmesh Studio'})
+            else:
+                route.fallback()
+        recovery.route(endpoint, reject_submission)
+        starting_calls = len(calls)
+        recovery.locator('#sendMessage').click()
+        login = recovery.get_by_role('link', name='Sign in again')
+        expect(login).to_be_focused()
+        expect(login).to_be_visible()
+        expect(login).to_have_attribute('href', '/auth/login')
+        expect(login).to_have_attribute('target', '_blank')
+        expect(editor).to_have_value(draft)
+        assert recovery.url == url
+        assert len(calls) == starting_calls
+        recovery.unroute(endpoint, reject_submission)
+        recovery.locator('#sendMessage').click()
+        expect(recovery.locator('#assistantNotice')).to_contain_text('Building')
+        assert len(calls) == starting_calls + 1
+        assert calls[-1]['message'] == draft
+        assert calls[-1]['revision_id'] == ('one' if with_revision else None)
+        expect(login).to_be_hidden()
+        recovery.close()
+    runs.clear()
     narrow = browser.new_page(viewport={'width': 320, 'height': 700}, is_mobile=True)
     narrow.route('**/api/**', respond)
     narrow.goto('http://127.0.0.1:' + str(server.server_port) + '/index.html')

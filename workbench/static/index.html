@@ -200,9 +200,10 @@
         <form id="messageForm" class="composer maker-only">
           <label for="message">Describe a part</label>
           <textarea id="message" name="description" autocomplete="off" required placeholder="Describe the part, its size, and what it needs to fit…"></textarea>
-          <div class="actions"><button type="submit" class="primary" id="sendMessage">Create preview</button></div>
-          <p class="hint">Your provider receives this conversation and selected design details, which can include earlier modeling code. Your model files and printer profiles stay here.</p>
+          <div class="actions"><button type="submit" class="primary" id="sendMessage" disabled>Create preview</button></div>
           <div id="assistantNotice" role="status" aria-live="polite"></div>
+          <p id="sessionRecovery" hidden>Your session expired. Your description is still here. <a href="/auth/login" target="_blank" rel="noopener">Sign in again</a> in a new tab, then return here and submit it.</p>
+          <p class="hint">Your provider receives this conversation and selected design details, which can include earlier modeling code. Your model files and printer profiles stay here.</p>
         </form>
       </section>
       <section class="card hidden" id="importCard" aria-labelledby="prepareHeading">
@@ -235,6 +236,7 @@
   const revisionDetailsContent = document.getElementById('revisionDetailsContent');
   const revisionSelect = document.getElementById('revision');
   const assistantNotice = document.getElementById('assistantNotice');
+  const sessionRecovery = document.getElementById('sessionRecovery');
   const revisionNotice = document.getElementById('revisionNotice');
   const sliceNotice = document.getElementById('sliceNotice');
   const messageForm = document.getElementById('messageForm');
@@ -362,6 +364,7 @@
     messagesNode.replaceChildren();
     messagesNode.classList.add('hidden');
     document.getElementById('message').value = '';
+    sessionRecovery.hidden = true;
     document.querySelector('label[for="message"]').textContent = 'Describe a part';
     document.getElementById('message').placeholder = 'Describe the part, its size, and what it needs to fit…';
     sendButton.textContent = 'Create preview';
@@ -384,7 +387,13 @@
 
   async function request(path, options) {
     const response = await fetch(path, {cache: 'no-store', ...options});
-    if (response.status === 401) window.location.assign('/auth/login');
+    if (response.status === 401) {
+      if (document.getElementById('message').value.trim()) {
+        sessionRecovery.hidden = false;
+      } else {
+        window.location.assign('/auth/login');
+      }
+    }
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'The request failed');
     return data;
@@ -748,7 +757,12 @@
     if (watchingRun || !assistantConfigured || !canMake) return;
     const input = document.getElementById('message');
     const message = input.value.trim();
-    if (!message) return;
+    if (!message) {
+      assistantNotice.textContent = 'Describe the part or change you want to preview.';
+      input.focus();
+      return;
+    }
+    sessionRecovery.hidden = true;
     const epoch = sourceEpoch;
     setWorking(true);
     assistantNotice.textContent = 'Sending your request…';
@@ -781,7 +795,10 @@
       await refreshProjects();
       await followRun(projectId, run, epoch);
     } catch (error) {
-      if (epoch === sourceEpoch) assistantNotice.textContent = error.message;
+      if (epoch === sourceEpoch) {
+        assistantNotice.textContent = error.message;
+        if (!sessionRecovery.hidden) sessionRecovery.querySelector('a').focus();
+      }
     } finally {
       if (epoch === sourceEpoch) setWorking(false);
     }
