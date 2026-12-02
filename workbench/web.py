@@ -15,9 +15,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .adviser import AdviserError, configure_status
+from .auth import FLOW_COOKIE, SESSION_COOKIE, SESSION_SECONDS, OIDCAuth, cookie_value, set_cookie
 from .pipeline import run_job
 from .projects import ProjectStore
 
@@ -253,6 +254,14 @@ class LocalServer(ThreadingHTTPServer):
             trusted_proxy = str(ipaddress.ip_address(trusted_proxy))
         self.public_origin = public_origin
         self.trusted_proxy = trusted_proxy
+        oidc_keys = ("STUDIO_OIDC_ISSUER", "STUDIO_OIDC_CLIENT_ID", "STUDIO_OIDC_CLIENT_SECRET_FILE",
+                     "STUDIO_OIDC_VIEWER_GROUP", "STUDIO_OIDC_MAKER_GROUP")
+        configured = [bool(os.environ.get(key)) for key in oidc_keys]
+        if any(configured) and (not all(configured) or not public_origin or not trusted_proxy):
+            raise ValueError("OIDC needs all settings and an authenticated HTTPS proxy")
+        self.auth = OIDCAuth(issuer=os.environ[oidc_keys[0]], client_id=os.environ[oidc_keys[1]],
+                             client_secret_file=os.environ[oidc_keys[2]], viewer_group=os.environ[oidc_keys[3]],
+                             maker_group=os.environ[oidc_keys[4]], origin=public_origin) if all(configured) else None
         super().__init__(address, LocalHandler)
         self.store = store
         self.projects = ProjectStore(store.data_dir, store.freecad)
@@ -260,6 +269,10 @@ class LocalServer(ThreadingHTTPServer):
 
 class LocalHandler(BaseHTTPRequestHandler):
     server: LocalServer
+
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        # Keep useful access logs without exposing authorization codes in callback queries.
+        self.log_message('"%s %s" %s %s', self.command, urlsplit(self.path).path, code, size)
 
     def _allowed(self) -> bool:
         authority = self.headers.get("Host", "")
@@ -283,15 +296,42 @@ class LocalHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _response(self, status: int, content: bytes, content_type: str) -> None:
+    def _response(self, status: int, content: bytes, content_type: str, *, cookie: str | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(content)
+
+    def _redirect(self, location: str, *, cookie: str | None = None) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _role(self) -> str | None:
+        if self.server.auth is None:
+            return "maker"
+        session = cookie_value(self.headers.get("Cookie", ""), SESSION_COOKIE)
+        return self.server.auth.role(session)
+
+    def _require_role(self, *, maker: bool = False) -> bool:
+        role = self._role()
+        if role is None:
+            self._error(401, "Sign in to Enmesh Studio")
+            return False
+        if maker and role != "maker":
+            self._error(403, "This action requires the maker role")
+            return False
+        return True
 
     def _json(self, status: int, value: object) -> None:
         self._response(status, json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8")
@@ -323,9 +363,33 @@ class LocalHandler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         path = urlsplit(self.path).path
+        if self.server.auth is not None and path == "/auth/login":
+            try:
+                url, flow = self.server.auth.begin()
+                self._redirect(url, cookie=set_cookie(FLOW_COOKIE, flow, 300))
+            except Exception:
+                self._error(503, "Sign-in is unavailable")
+            return
+        if self.server.auth is not None and path == "/auth/callback":
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                session = self.server.auth.complete(
+                    flow=cookie_value(self.headers.get("Cookie", ""), FLOW_COOKIE),
+                    state=query.get("state", [None])[0], code=query.get("code", [None])[0])
+                self._redirect("/", cookie=set_cookie(SESSION_COOKIE, session, SESSION_SECONDS))
+            except Exception:
+                self._error(401, "Sign-in did not complete")
+            return
+        if path == "/" and self._role() is None:
+            self._redirect("/auth/login")
+            return
+        if not self._require_role():
+            return
         if path == "/":
             html = STATIC_HTML.read_text(encoding="utf-8").replace("__APP_NAME__", APP_NAME)
             self._response(200, html.encode(), "text/html; charset=utf-8")
+        elif path == "/api/session":
+            self._json(200, {"role": self._role(), "oidc": self.server.auth is not None})
         elif path == "/api/profiles":
             self._json(200, [{"id": p["id"], "name": p["name"]} for p in self.server.store.profiles.values()])
         elif path == "/api/jobs":
@@ -386,6 +450,13 @@ class LocalHandler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         path = urlsplit(self.path).path
+        if path == "/auth/logout" and self.server.auth is not None:
+            self.server.auth.logout(cookie_value(self.headers.get("Cookie", ""), SESSION_COOKIE))
+            self._response(200, b'{"ok": true}', "application/json; charset=utf-8",
+                           cookie=set_cookie(SESSION_COOKIE, "", 0))
+            return
+        if not self._require_role(maker=True):
+            return
         if path == "/api/projects":
             try:
                 request = self._json_body()

@@ -16,7 +16,7 @@ A profile is a small record for one set of slicer inputs. Keep the installed Orc
 
 ## Requirements
 
-- Python 3.11 or later.
+- Python 3.11 or later. Install `requirements-oidc.txt` for OIDC sign-in.
 - An installed FreeCAD command that can open a `.FCStd` document and export a mesh.
 - An installed OrcaSlicer command with machine, process, and filament preset files.
 - A local browser.
@@ -55,10 +55,35 @@ python3 -m workbench \
 
 Open `http://127.0.0.1:8765/`. Keep the data directory outside the repository. The local server is intended for a trusted user on the same computer. The profile file and job records stay on that computer.
 
-For access from another device, put an authenticated HTTPS reverse proxy in front of the server.
+For access from another device, put an HTTPS reverse proxy in front of the server.
 Set `--listen` to its private listening address, `--public-origin` to the browser origin, and `--trusted-proxy` to the proxy IP.
 Configure the proxy to preserve the browser Host and Origin headers.
+If OIDC is disabled, the proxy must authenticate every user before it forwards a request. Enmesh grants the maker role to every accepted request in that mode. The trusted proxy address alone does not authenticate a user.
 The `/health` endpoint returns a status for monitoring.
+
+## OIDC sign-in and roles
+
+OpenID Connect (OIDC) lets a trusted identity provider sign users in. Configure these settings on the server for an HTTPS deployment. Keep the client secret in a file outside the repository. Register `https://studio.example.com/auth/callback` as the exact callback URL with the provider. Replace the example origin with the address that users open.
+Install the Python dependencies with `python3 -m pip install -r requirements-oidc.txt` before you start the OIDC server.
+
+| Setting | Value |
+| --- | --- |
+| `STUDIO_OIDC_ISSUER` | The provider's issuer URL. |
+| `STUDIO_OIDC_CLIENT_ID` | The registered OIDC client ID. |
+| `STUDIO_OIDC_CLIENT_SECRET_FILE` | Absolute path to the file containing the client secret. |
+| `STUDIO_OIDC_VIEWER_GROUP` | Provider group allowed to review saved designs and jobs. |
+| `STUDIO_OIDC_MAKER_GROUP` | Provider group allowed to create and revise designs, use the assistant, and slice. |
+
+The maker role also has viewer access. A user outside both groups cannot open the studio. Assign only your account to the maker group for a single-user installation. The server enforces these roles on requests. Interface controls reflect the current role. OIDC users share the same saved designs and jobs in this release, so group membership grants access to that shared data.
+
+Use Authentik or another OIDC provider that sends the user's groups in its verified ID token. Give the application its own client and exact callback URL. Start sign-in at `/auth/login`. Sign out ends the local Enmesh session. It does not end the identity provider's session. Local loopback use does not need an identity provider.
+Enmesh sessions last one hour from sign-in. Group membership changes take effect after a new sign-in or when the session expires. Enmesh checks the ID token at sign-in and does not store or refresh provider tokens.
+
+Run the full test suite, including OIDC checks, after installing `requirements-oidc.txt`.
+
+```bash
+python3 -m unittest discover -s tests
+```
 
 ## Review report
 

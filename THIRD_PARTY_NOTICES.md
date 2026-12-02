@@ -12,6 +12,14 @@ Enmesh Studio derives from [the original Hermes workflow](https://github.com/Per
 
 [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) is an external slicer. Its source is licensed under AGPL-3.0. OrcaSlicer also states its interpretation of use behind a web server in its README. This repository calls an installed OrcaSlicer command and refers to preset files that the user provides. It does not include OrcaSlicer source, binaries, or stock preset files. Distributors must review the terms of the OrcaSlicer version that they install or bundle. [OrcaSlicer license](https://github.com/OrcaSlicer/OrcaSlicer/blob/482ea00a1b78f7656bd2b91ee817d3d88ae69642/LICENSE.txt) · [OrcaSlicer README license section](https://github.com/OrcaSlicer/OrcaSlicer/blob/482ea00a1b78f7656bd2b91ee817d3d88ae69642/README.md#license)
 
+## OIDC Python dependencies
+
+[Authlib](https://github.com/authlib/authlib) provides OIDC client and token validation functions. The OIDC installation uses Authlib 1.9.10 under the BSD 3-Clause license. [Authlib license at v1.9.10](https://github.com/authlib/authlib/blob/v1.9.10/LICENSE)
+
+[Requests](https://github.com/psf/requests) provides HTTP requests for that client. The OIDC installation uses Requests 2.x under Apache License 2.0. [Requests license](https://github.com/psf/requests/blob/v2.32.4/LICENSE)
+
+[joserfc](https://github.com/authlib/joserfc) verifies token signatures. Enmesh uses version 1.8.0 under the BSD 3-Clause license. [joserfc license](https://github.com/authlib/joserfc/blob/1.8.0/LICENSE)
+
 ## Product names
 
 This is an independent community project. The names FreeCAD and OrcaSlicer identify tools used by the workflow. Their project teams do not endorse this fork. The original repository name identifies the source of inherited work.

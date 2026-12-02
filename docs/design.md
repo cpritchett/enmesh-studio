@@ -20,6 +20,12 @@ The owner supplies an OpenAI key on the server. The assistant receives the suppo
 
 Acceptance requires an end-to-end browser test from an empty project. Create the plate, change its thickness, and inspect both saved documents with FreeCAD. Measure the hole diameters and spacing in both revisions. Slice the selected revision and match the review's source hash to its document. Repeat with a failed edit and confirm the previous revision is still usable.
 
+## Access for a shared installation
+
+An HTTPS installation can use OpenID Connect for sign-in. The server verifies the identity provider's response and assigns a role. A viewer can open saved designs, revisions, jobs, and downloadable results. A maker can also create designs, ask for changes, upload models, slice, and retry jobs.
+
+The browser hides maker controls for viewers. The server enforces the same access rules for every request. Authorized users share one data store. Future per-user projects will need an ownership model and a data migration.
+
 ## Later phase: expose an MCP server
 
 The Model Context Protocol (MCP) lets an external assistant call application tools. The web UI can ship before this integration. Once the browser workflow works, expose the same model and job operations through a separately enabled server. An external client can create or revise a model, request its preview, submit a selected revision for slicing, and read the review. Reuse the application's validation, revision IDs and job records. Test that a browser user can open and continue a revision created by an MCP client. Any future printer-control tools need their own permissions and hardware qualification.
