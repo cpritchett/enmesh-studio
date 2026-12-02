@@ -105,3 +105,39 @@ class PlateDesignTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CupDesignTests(unittest.TestCase):
+    def test_cup_dimensions_reject_unprintable_geometry(self) -> None:
+        cup = {"shape": "cup", "outer_diameter_mm": 36, "height_mm": 24,
+               "wall_thickness_mm": 2, "base_thickness_mm": 3}
+        for edit in ({"wall_thickness_mm": 17}, {"base_thickness_mm": 24},
+                     {"height_mm": 0}, {"outer_diameter_mm": float("nan")}):
+            with self.subTest(edit=edit), self.assertRaises(DesignError):
+                validate_parameters({**cup, **edit})
+
+    @unittest.skipUnless(Path(FREECAD).is_file(), "FreeCAD is not installed")
+    def test_real_editable_cup_and_height_revision(self) -> None:
+        for height in (24, 30):
+            cup = {"shape": "cup", "outer_diameter_mm": 36, "height_mm": height,
+                   "wall_thickness_mm": 2, "base_thickness_mm": 3}
+            with tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                with patch.dict(os.environ, {"PYTHONPATH": FREECAD_LIB}):
+                    measured = build_revision(folder, cup, freecad=FREECAD)
+                self.assertEqual(measured["inner_diameter_mm"], 32)
+                self.assertEqual(measured["inner_depth_mm"], height - 3)
+                self.assertAlmostEqual(measured["volume_mm3"],
+                                       math.pi * (18**2 * height - 16**2 * (height - 3)))
+                env = {**os.environ, "PYTHONPATH": FREECAD_LIB}
+                script = """
+import FreeCAD as App, sys
+d=App.openDocument(sys.argv[1])
+assert d.CupBody.TypeId=='PartDesign::Body'
+assert d.OverallHeight.TypeId=='PartDesign::Pad'
+assert d.OpenCavity.TypeId=='PartDesign::Pocket'
+assert len(d.CupBody.Shape.Solids)==1
+"""
+                check = subprocess.run([FREECAD, "-c", script, str(folder / "model.FCStd")],
+                                       env=env, capture_output=True, text=True)
+                self.assertEqual(check.returncode, 0, check.stderr)

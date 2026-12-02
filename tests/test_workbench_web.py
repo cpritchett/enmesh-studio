@@ -56,6 +56,20 @@ class WebMilestoneTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"Job did not reach {status}")
 
+    def test_import_preview_requires_maker_and_returns_measured_mesh(self):
+        report = {"source_sha256": "a" * 64, "measurements": {"width_mm": 36},
+                  "preview": {"points": [[0, 0, 0]], "faces": []}}
+        with patch("workbench.web.inspect_model", return_value=report) as inspect:
+            status, result = self.request("POST", "/api/models/preview", body=b"cad",
+                                          headers={"Content-Type": "application/octet-stream",
+                                                   "X-File-Name": "cup.FCStd"})
+        self.assertEqual((status, result), (200, report))
+        inspect.assert_called_once()
+        status, _ = self.request("POST", "/api/models/preview", body=b"cad",
+                                 headers={"Content-Type": "application/octet-stream",
+                                          "X-File-Name": "../cup.FCStd"})
+        self.assertEqual(status, 400)
+
     def test_upload_review_download_and_profile_snapshot(self):
         def fake_run(job_dir, source, profile, *, freecad, orca):
             self.assertEqual(source.read_bytes(), b"model")

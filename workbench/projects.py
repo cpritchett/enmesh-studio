@@ -172,7 +172,7 @@ class ProjectStore:
                 except (ValueError, OSError, RuntimeError) as exc:
                     detail = str(exc).strip() if isinstance(exc, ValueError) else "The model builder failed"
                     if detail.startswith("FreeCAD could not build"):
-                        detail = "FreeCAD could not build the plate"
+                        detail = "FreeCAD could not build the design"
                     reply = f"I could not build that revision: {detail[:240]}. Your previous model is still available."
                 finally:
                     shutil.rmtree(temporary, ignore_errors=True)

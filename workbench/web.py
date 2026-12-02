@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .adviser import AdviserError, configure_status
 from .auth import FLOW_COOKIE, SESSION_COOKIE, SESSION_SECONDS, OIDCAuth, cookie_value, set_cookie
-from .pipeline import run_job
+from .pipeline import PipelineError, inspect_model, run_job
 from .projects import ProjectStore
 
 APP_NAME = "Enmesh Studio"
@@ -264,6 +265,7 @@ class LocalServer(ThreadingHTTPServer):
                              maker_group=os.environ[oidc_keys[4]], origin=public_origin) if all(configured) else None
         super().__init__(address, LocalHandler)
         self.store = store
+        self.preview_slot = threading.Lock()
         self.projects = ProjectStore(store.data_dir, store.freecad)
 
 
@@ -494,6 +496,39 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._error(404, "Revision not found")
             except ValueError as exc:
                 self._error(400, str(exc))
+        elif path == "/api/models/preview":
+            if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/octet-stream":
+                self._error(415, "Use a FreeCAD file upload")
+                return
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                size = 0
+            name = unquote(self.headers.get("X-File-Name", ""))
+            if size <= 0 or size > MAX_UPLOAD_BYTES:
+                self._error(413, "Upload is empty or exceeds 32 MiB")
+                return
+            if not name.lower().endswith(".fcstd") or "/" in name or "\\" in name:
+                self._error(400, "Choose a FreeCAD .FCStd file")
+                return
+            if not self.server.preview_slot.acquire(blocking=False):
+                self._error(503, "FreeCAD is preparing another preview. Try again shortly.")
+                return
+            try:
+                with tempfile.TemporaryDirectory(prefix="enmesh-preview-") as temporary:
+                    model = Path(temporary) / "model.FCStd"
+                    content = self.rfile.read(size)
+                    if len(content) != size:
+                        self._error(400, "The model upload was incomplete.")
+                        return
+                    model.write_bytes(content)
+                    self._json(200, inspect_model(model, freecad=self.server.store.freecad))
+            except PipelineError as exc:
+                self._error(422, str(exc))
+            except (OSError, ValueError):
+                self._error(422, "FreeCAD could not read or measure this document.")
+            finally:
+                self.server.preview_slot.release()
         elif path == "/api/jobs":
             if self.headers.get("Content-Type") != "application/octet-stream":
                 self._error(415, "Use a FreeCAD file upload")
