@@ -62,6 +62,34 @@ def _run(command: list[str], *, env: dict[str, str] | None = None, timeout: int)
         raise PipelineError(f"{Path(command[0]).name} exited with status {completed.returncode}: {detail}")
 
 
+def _freecad_launch(freecad: str, env: dict[str, str]) -> Path:
+    program = Path(freecad)
+    if "FreeCAD.app" in program.parts:
+        index = program.parts.index("FreeCAD.app")
+        resources = Path(*program.parts[:index + 1]) / "Contents" / "Resources"
+        if (resources / "bin" / "python").is_file():
+            program = resources / "bin" / "python"
+            env["PYTHONPATH"] = str(resources / "lib") + os.pathsep + env.get("PYTHONPATH", "")
+    return program
+
+
+def inspect_model(source: Path, *, freecad: str) -> dict[str, Any]:
+    """Measure an imported model and return a bounded CAD-derived mesh."""
+    if not source.is_file() or not 0 < source.stat().st_size <= 32 * 1024 * 1024:
+        raise PipelineError("The FreeCAD model is empty or too large.")
+    with tempfile.TemporaryDirectory(prefix="model-preview-") as temporary:
+        result = Path(temporary) / "preview.json"
+        env = os.environ.copy()
+        env["FCAD_INPUT"] = str(source)
+        env.pop("STL_OUTPUT", None)
+        env["PREVIEW_OUTPUT"] = str(result)
+        program = _freecad_launch(freecad, env)
+        _run([str(program), str(EXPORT_SCRIPT)], env=env, timeout=120)
+        report = json.loads(result.read_text(encoding="utf-8"))
+        report["source_sha256"] = _digest(source)
+        return report
+
+
 def inspect_gcode(path: Path) -> dict[str, Any]:
     """Read executable commands while keeping comments out of inferred tool use."""
     if not path.is_file() or path.stat().st_size == 0:
@@ -171,13 +199,7 @@ def run_job(
         env = os.environ.copy()
         env["FCAD_INPUT"] = str(source)
         env["STL_OUTPUT"] = str(stl)
-        freecad_program = Path(freecad)
-        if "FreeCAD.app" in freecad_program.parts:
-            app_index = freecad_program.parts.index("FreeCAD.app")
-            resources = Path(*freecad_program.parts[: app_index + 1]) / "Contents" / "Resources"
-            if (resources / "bin" / "python").is_file():
-                freecad_program = resources / "bin" / "python"
-                env["PYTHONPATH"] = str(resources / "lib") + os.pathsep + env.get("PYTHONPATH", "")
+        freecad_program = _freecad_launch(freecad, env)
         _run([str(freecad_program), str(EXPORT_SCRIPT)], env=env, timeout=180)
         if not stl.is_file() or stl.stat().st_size == 0:
             raise PipelineError("FreeCAD did not produce a nonempty mesh.")

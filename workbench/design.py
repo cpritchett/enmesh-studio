@@ -1,4 +1,4 @@
-"""Create a small, editable FreeCAD plate from bounded dimensions."""
+"""Create editable FreeCAD designs from bounded dimensions."""
 
 from __future__ import annotations
 
@@ -12,14 +12,29 @@ from typing import Any
 
 BUILD_SCRIPT = Path(__file__).with_name("build_plate.py")
 DIMENSIONS = ("length_mm", "width_mm", "thickness_mm", "hole_diameter_mm", "hole_spacing_mm")
+CUP_DIMENSIONS = ("outer_diameter_mm", "height_mm", "wall_thickness_mm", "base_thickness_mm")
 
 
 class DesignError(ValueError):
-    """The requested design cannot produce a valid plate."""
+    """The requested dimensions cannot produce a supported solid."""
 
 
-def validate_parameters(params: dict[str, Any]) -> dict[str, float | int]:
+def validate_parameters(params: dict[str, Any]) -> dict[str, float | int | str]:
     """Return canonical dimensions in millimeters after checking printable geometry."""
+    if isinstance(params, dict) and params.get("shape") == "cup":
+        if set(params) != set(CUP_DIMENSIONS) | {"shape"}:
+            raise DesignError("Cup parameters need the four supported dimensions.")
+        values = {"shape": "cup"}
+        for key in CUP_DIMENSIONS:
+            raw = params[key]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+                raise DesignError(f"{key} must be a finite number.")
+            values[key] = float(raw)
+        diameter, height, wall, base = (values[key] for key in CUP_DIMENSIONS)
+        if not (5 <= diameter <= 300 and 5 <= height <= 300 and 1 <= wall <= 50
+                and 1 <= base < height and 2 * wall <= diameter - 4):
+            raise DesignError("Use a diameter and height of 5–300 mm, walls of 1–50 mm, and a floor of at least 1 mm below the rim. Leave an inner diameter of at least 4 mm.")
+        return values
     if not isinstance(params, dict) or set(params) != set(DIMENSIONS) | {"hole_count"}:
         raise DesignError("Plate parameters must contain the six supported fields.")
     values: dict[str, float | int] = {}
@@ -53,10 +68,10 @@ def validate_parameters(params: dict[str, Any]) -> dict[str, float | int]:
 def build_revision(folder: Path, params: dict[str, Any], *, freecad: str) -> dict[str, Any]:
     """Write model.FCStd and return dimensions measured from its resulting solid.
 
-    The document contains a rectangle sketch and pad, plus a circle sketch and
-    pocket when holes are requested. The model can be edited in FreeCAD.
+    The document contains editable sketches and Part Design features.
     """
     values = validate_parameters(params)
+    script = Path(__file__).with_name("build_cup.py") if values.get("shape") == "cup" else BUILD_SCRIPT
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / "model.FCStd"
@@ -80,14 +95,14 @@ def build_revision(folder: Path, params: dict[str, Any], *, freecad: str) -> dic
         request.write_text(json.dumps(values), encoding="utf-8")
         try:
             process = subprocess.run(
-                [str(program), str(BUILD_SCRIPT), str(request), str(staged), str(result)],
+                [str(program), str(script), str(request), str(staged), str(result)],
                 env=env, capture_output=True, text=True, errors="replace", timeout=120, check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise DesignError(f"FreeCAD could not build the plate: {error}") from error
+            raise DesignError(f"FreeCAD could not build the design: {error}") from error
         if process.returncode or not staged.is_file() or not result.is_file():
             detail = (process.stderr or process.stdout).strip()[-1000:]
-            raise DesignError(f"FreeCAD could not build the plate: {detail}")
+            raise DesignError(f"FreeCAD could not build the design: {detail}")
         measured = json.loads(result.read_text(encoding="utf-8"))
         if not staged.stat().st_size or not measured.get("valid_solid"):
             raise DesignError("FreeCAD did not produce a valid solid.")

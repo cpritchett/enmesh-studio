@@ -38,8 +38,23 @@ class AdviserTests(unittest.TestCase):
     @patch("workbench.adviser.request.urlopen")
     def test_incomplete_output_and_provider_errors(self, remote):
         remote.return_value = io.BytesIO(b'{"status":"incomplete","output":[]}')
-        with self.assertRaisesRegex(AdviserError, "complete plate"):
+        with self.assertRaisesRegex(AdviserError, "complete design"):
             advise([], None)
         remote.side_effect = HTTPError("local", 401, "private detail", {}, None)
         with self.assertRaisesRegex(AdviserError, r"^OpenAI rejected the request \(HTTP 401\)\.$"):
             advise([], None)
+
+
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "fixture"})
+    @patch("workbench.adviser.request.urlopen")
+    def test_cup_decision_keeps_dimensions_and_shape(self, remote):
+        params = {"shape": "cup", "outer_diameter_mm": 36, "height_mm": 24,
+                  "wall_thickness_mm": 2, "base_thickness_mm": 3}
+        reply = {"kind": "build", "message": "Build the screw cup.", "params": params}
+        response = {"status": "completed", "output": [
+            {"type": "message", "content": [{"type": "output_text", "text": json.dumps(reply)}]}]}
+        remote.return_value = io.BytesIO(json.dumps(response).encode())
+        self.assertEqual(advise([{"role": "user", "content": "Build a screw cup"}], None), reply)
+        payload = json.loads(remote.call_args.args[0].data)
+        self.assertEqual(payload["text"]["format"]["schema"]["properties"]["params"]["anyOf"][1]["required"],
+                         list(params))
