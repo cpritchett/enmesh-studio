@@ -10,7 +10,7 @@ This split follows the native Orca machine, process and filament presets. Printb
 
 ## Design a part in the browser
 
-The template-based milestone below records the initial workflow. The [conversational FreeCAD proposal](conversational-cad.md) specifies the next implementation, its worker boundary, and the owner-selected acceptance part.
+The template-based milestone below records the initial workflow. The [conversational FreeCAD specification](conversational-cad.md) describes the current implementation, its isolated worker, and the acceptance test.
 
 The browser displays a conversation beside a dimensioned model preview. A user can describe a part, change its dimensions by asking, and select a revision to slice. FreeCAD produces the editable document locally. Uploading an existing document remains available.
 

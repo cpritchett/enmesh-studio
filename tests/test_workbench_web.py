@@ -203,6 +203,13 @@ class WebMilestoneTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers={**headers, "Content-Type": "application/json"})[0], 403)
         maker = {"Cookie": "__Host-enmesh-session=maker", "Content-Type": "application/json"}
         self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers=maker)[0], 201)
+        project_id = self.server.projects.create()["id"]
+        runs = f"/api/projects/{project_id}/runs"
+        self.assertEqual(self.request("GET", runs + "/latest")[0], 401)
+        self.assertEqual(self.request("GET", runs + "/latest", headers=headers), (200, None))
+        self.assertEqual(self.request("POST", runs, headers=headers, body=b"{}")[0], 403)
+        self.assertEqual(self.request("POST", runs, headers=maker,
+                         body=json.dumps({"request_id": "qa", "revision_id": None, "message": "A part"}).encode())[0], 503)
         self.assertEqual(self.request("POST", "/auth/logout", headers=maker), (200, {"ok": True}))
         self.assertEqual(auth.logged_out, ["maker"])
 

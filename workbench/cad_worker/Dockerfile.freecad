@@ -1,0 +1,10 @@
+# This base installs the distribution's FreeCAD Python bindings. Build locally.
+FROM debian@sha256:fbfb4059d2127120aa05b6e6064523d2102552f0cf0026ddf0701c12f1f8f3e0
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y freecad-python3 \
+    && rm -rf /var/lib/apt/lists/*
+RUN printf '%s\n' '#!/bin/sh' \
+    'export PYTHONPATH=/usr/lib/freecad/lib:/usr/lib/freecad-python3/lib' \
+    'exec /usr/bin/python3 "$@"' > /usr/local/bin/cad \
+    && chmod 0555 /usr/local/bin/cad \
+    && /usr/local/bin/cad -c 'import FreeCAD, Part, Mesh, Sketcher, MeshPart'
