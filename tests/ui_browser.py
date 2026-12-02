@@ -7,7 +7,7 @@ from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from functools import partial
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 PAGE = Path(__file__).resolve().parents[1] / 'workbench/static/index.html'
 plate = {'length_mm': 80, 'width_mm': 20, 'thickness_mm': 3, 'hole_count': 0,
@@ -28,6 +28,7 @@ with sync_playwright() as playwright:
     runs = {}
     calls = []
     slice_calls = []
+    slice_status = 'queued'
     session_role = ['maker']
     new_rev = {'id': 'three', 'measurements': {'width_mm': 15, 'depth_mm': 10, 'height_mm': 5},
                'preview': {'points': [[0,0,0],[15,0,0],[0,10,0]], 'faces': [[0,1,2]]},
@@ -36,7 +37,7 @@ with sync_playwright() as playwright:
                'features': [{'label': 'Foot', 'type': 'Part::Box'}]}
     def respond(route):
         path = route.request.url.split('/api/', 1)[-1]
-        queued_job = {'id': 'new-job', 'source_name': 'Revised guide', 'status': 'ready',
+        slice_job = {'id': 'new-job', 'source_name': 'Revised guide', 'status': slice_status,
                       'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z',
                       'source_revision': {'revision_id': 'changed'},
                       'review': {'source': {'sha256': 'b' * 64},
@@ -45,7 +46,7 @@ with sync_playwright() as playwright:
                 'profiles': [{'id': 'sample', 'name': 'Sample profile'},
                              {'id': 'long', 'name': 'A long profile name for narrow screens'}],
                 'assistant': {'configured': True}, 'projects': [{'id': key, 'name': key} for key in projects],
-                'jobs': ([queued_job] if slice_calls else []) +
+                'jobs': ([slice_job] if slice_calls else []) +
                         [{'id': 'old-job', 'source_name': 'Previous job', 'status': 'ready',
                           'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z', 'review': {}}]}
         parts = path.split('/')
@@ -55,7 +56,7 @@ with sync_playwright() as playwright:
             return
         if len(parts) == 5 and parts[0] == 'projects' and parts[2] == 'revisions' and parts[4] == 'slice':
             slice_calls.append((parts[1], parts[3], route.request.post_data_json))
-            route.fulfill(status=202, json={'id': 'new-job', 'status': 'queued'})
+            route.fulfill(status=202, json={**slice_job, 'status': 'queued', 'review': None})
             return
         answer = projects.get(parts[1]) if len(parts) == 2 and parts[0] == 'projects' else data.get(path)
         if len(parts) >= 3 and parts[2] == 'runs':
@@ -168,17 +169,29 @@ with sync_playwright() as playwright:
         screen.locator('#viewAngle').select_option('top')
         assert screen.locator('#sliceSetup').is_visible()
         screen.locator('#profile').select_option('sample')
+        slice_status = 'queued'
         screen.locator('#sliceRevision').click()
-        screen.get_by_text('Slice queued', exact=False).wait_for()
-        assert slice_calls[-1] == ('fresh', 'changed', {'profile_id': 'sample'})
         screen.locator('#reviewCard').wait_for(state='visible')
-        assert screen.get_by_text('Download G-code').is_visible()
+        assert slice_calls[-1] == ('fresh', 'changed', {'profile_id': 'sample'})
+        workspace = screen.locator('.preview-footer')
+        review_status = screen.locator('#reviewContent .status')
+        download = screen.get_by_role('link', name='Download G-code')
+        for slice_status, message in [('queued', 'Slice queued.'), ('processing', 'Slice processing.'),
+                                      ('ready', 'G-code ready.')]:
+            expect(review_status).to_have_text(slice_status)
+            expect(workspace.get_by_text(message, exact=True)).to_be_visible()
+            if slice_status != 'ready':
+                expect(download).to_be_hidden()
+        expect(workspace).not_to_contain_text('Slice queued.')
+        expect(download).to_have_attribute('href', '/api/jobs/new-job/gcode')
         screen.locator('#viewAngle').select_option('front')
         assert screen.locator('#reviewCard').is_visible()
         assert screen.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
         if width < 600:
             for button in screen.locator('button:visible').all():
                 assert button.bounding_box()['width'] <= width
+        screen.get_by_role('button', name='Back to design', exact=True).click()
+        expect(workspace).not_to_contain_text('G-code ready.')
         assert not errors, errors
         screen.close()
     narrow = browser.new_page(viewport={'width': 320, 'height': 700}, is_mobile=True)

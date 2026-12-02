@@ -111,7 +111,7 @@
     #revisionDetails { margin-top: 12px; font-size: 13px; }
     #revisionDetails summary { cursor: pointer; color: #536477; padding: 8px 0; }
     #reviewCard .cardbody { padding: 16px 0; }
-    #revisionNotice, #assistantNotice, #notice { color: #7c4914; font-size: 13px; margin-top: 10px; }
+    #revisionNotice, #sliceNotice:not(:empty), #assistantNotice, #notice { color: #7c4914; font-size: 13px; margin-top: 10px; }
     .hidden, [hidden] { display: none !important; }
     .access-pending .maker-only { display: none !important; }
     .access-pending #prepareSlice { display: none !important; }
@@ -191,7 +191,7 @@
             <div class="view-toolbar"><strong>Model view</strong><label class="select-wrap"><span class="sr">View angle</span><select id="viewAngle" aria-label="View angle"><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label></div>
             <div id="geometry"><div class="preview-empty muted">A preview appears after you create or import a model.</div></div>
           </div>
-          <div class="preview-footer"><div id="measurements"></div><div class="field"><label class="sr" for="revision">Revision</label><span class="select-wrap"><select id="revision" aria-label="Revision" disabled><option>No revision yet</option></select></span></div><a id="downloadModel" class="secondary hidden">Download FreeCAD model</a><button type="button" id="saveManyfold" class="secondary hidden" disabled>Save to Manyfold</button><a id="manyfoldModel" class="hidden" target="_blank" rel="noopener noreferrer">Open in Manyfold</a><details id="revisionDetails"><summary>Model details</summary><div id="revisionDetailsContent"></div></details><div id="revisionNotice" role="status" aria-live="polite"></div></div>
+          <div class="preview-footer"><div id="measurements"></div><div class="field"><label class="sr" for="revision">Revision</label><span class="select-wrap"><select id="revision" aria-label="Revision" disabled><option>No revision yet</option></select></span></div><a id="downloadModel" class="secondary hidden">Download FreeCAD model</a><button type="button" id="saveManyfold" class="secondary hidden" disabled>Save to Manyfold</button><a id="manyfoldModel" class="hidden" target="_blank" rel="noopener noreferrer">Open in Manyfold</a><details id="revisionDetails"><summary>Model details</summary><div id="revisionDetailsContent"></div></details><div id="revisionNotice" role="status" aria-live="polite"></div><div id="sliceNotice" role="status"></div></div>
         </div>
       </section>
       <section class="card" id="assistantCard" aria-labelledby="assistantHeading">
@@ -236,6 +236,7 @@
   const revisionSelect = document.getElementById('revision');
   const assistantNotice = document.getElementById('assistantNotice');
   const revisionNotice = document.getElementById('revisionNotice');
+  const sliceNotice = document.getElementById('sliceNotice');
   const messageForm = document.getElementById('messageForm');
   const sendButton = document.getElementById('sendMessage');
   const sliceRevisionButton = document.getElementById('sliceRevision');
@@ -278,9 +279,13 @@
     if (open) document.getElementById('profile').focus();
   }
   if (prepareSlice) prepareSlice.onclick = () => showSliceSetup(true);
-  function returnToDesign() {
+  function clearSelectedJob() {
     selectedJob = null;
     clearTimeout(refreshTimer);
+    sliceNotice.textContent = '';
+  }
+  function returnToDesign() {
+    clearSelectedJob();
     document.getElementById('reviewCard').classList.add('hidden');
     document.getElementById('evidenceCard').classList.add('hidden');
     document.getElementById(activeSource?.kind === 'import' ? 'importCard' : 'assistantCard').classList.remove('hidden');
@@ -352,7 +357,7 @@
     setWorking(false);
     bookmark(null, null);
     selectedRevision = null;
-    selectedJob = null;
+    clearSelectedJob();
     importedFile = null;
     messagesNode.replaceChildren();
     messagesNode.classList.add('hidden');
@@ -375,7 +380,6 @@
     document.getElementById('evidenceCard').classList.add('hidden');
     sliceRevisionButton.disabled = true;
     downloadModel.classList.add('hidden');
-    clearTimeout(refreshTimer);
   }
 
   async function request(path, options) {
@@ -702,8 +706,7 @@
   revisionSelect.onchange = () => {
     if (currentProject) {
       sourceEpoch++;
-      selectedJob = null;
-      clearTimeout(refreshTimer);
+      clearSelectedJob();
       document.getElementById('reviewCard').classList.add('hidden');
       document.getElementById('evidenceCard').classList.add('hidden');
       renderProject(currentProject, revisionSelect.value);
@@ -772,8 +775,7 @@
       if (input.value.trim() === message) input.value = '';
       const bubble = paragraph(messagesNode, message, 'message user');
       bubble.scrollIntoView({block: 'nearest'});
-      selectedJob = null;
-      clearTimeout(refreshTimer);
+      clearSelectedJob();
       document.getElementById('reviewCard').classList.add('hidden');
       document.getElementById('evidenceCard').classList.add('hidden');
       await refreshProjects();
@@ -809,7 +811,7 @@
   sliceRevisionButton.onclick = async () => {
     if (!activeSource || !document.getElementById('profile').value) return;
     sliceRevisionButton.disabled = true;
-    revisionNotice.textContent = 'Queuing slice…';
+    sliceNotice.textContent = 'Queuing slice…';
     const epoch = sourceEpoch;
     try {
       const profile = document.getElementById('profile').value;
@@ -821,12 +823,11 @@
             method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(importedFile.name), 'X-Profile-Id': profile}, body: importedFile
           });
       if (epoch !== sourceEpoch) return;
-      selectedJob = job.id;
-      revisionNotice.textContent = 'Slice queued.';
+      renderJob(job);
       await refresh();
       if (epoch === sourceEpoch && selectedJob === job.id) document.getElementById('reviewCard').scrollIntoView({block: 'nearest'});
     } catch (error) {
-      if (epoch === sourceEpoch) revisionNotice.textContent = error.message;
+      if (epoch === sourceEpoch) sliceNotice.textContent = error.message;
     } finally {
       if (epoch === sourceEpoch) sliceRevisionButton.disabled = !canMake || !activeSource || !document.getElementById('profile').value;
     }
@@ -849,6 +850,10 @@
     const status = document.createElement('span');
     status.className = 'status ' + job.status;
     status.textContent = job.status.replace('_', ' ');
+    if (activeSource) {
+      const message = job.status === 'ready' ? 'G-code ready.' : `Slice ${status.textContent}.`;
+      if (sliceNotice.textContent !== message) sliceNotice.textContent = message;
+    }
     title.append(status);
     reviewNode.append(title);
     if (activeSource) {
@@ -959,7 +964,7 @@
       activeSource = {kind: 'import', sha256: result.source_sha256};
       currentProject = null;
       selectedRevision = null;
-      selectedJob = null;
+      clearSelectedJob();
       revisionSelect.replaceChildren(new Option('Imported model', ''));
       revisionSelect.disabled = true;
       sourceName.textContent = 'Import · ' + file.name;
