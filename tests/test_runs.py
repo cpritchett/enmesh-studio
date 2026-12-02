@@ -58,6 +58,17 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.mesh_bytes(pid, revision["id"])
 
+    def test_failed_first_build_offers_retry_without_a_previous_revision(self):
+        def unavailable(**kwargs):
+            raise RuntimeError("unavailable")
+
+        store = ProjectStore(self.root, "unused", design_fn=unavailable, worker=object())
+        self.addCleanup(store.close)
+        run = store.start_run(store.create()["id"], "Make a spacer", None, "first", wait=True)
+        self.assertEqual(run["state"], "failed")
+        self.assertIn("retry", run["message"])
+        self.assertNotIn("previous revision", run["message"])
+
     def test_missing_worker_rejects_before_persisting_run(self):
         store = ProjectStore(self.root, "freecad", design_fn=lambda **kwargs: None)
         self.addCleanup(store.close)

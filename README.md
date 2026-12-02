@@ -11,7 +11,7 @@ Enmesh Studio builds on [the original Hermes workflow](https://github.com/Permis
 3. Start the local server and open it in a browser.
 4. Choose **Describe a part** to build a model with the assistant. Choose **Import a model** to select an existing single-solid FreeCAD document.
 5. Review the selected revision or imported file. For an import, choose **Preview model** to inspect the geometry and dimensions.
-6. Select a slicer profile in the preview and slice the model. Open a previous job from the history to review its result.
+6. Choose **Prepare slice** for the model in view. Select a slicer profile, start the slice, and review the result. Open **Jobs** to revisit an earlier slice.
 
 A profile is a small record for one set of slicer inputs. Keep the installed Orca presets as the source of machine and material settings. The first milestone does not need a board or material-system inventory. That inventory can be added when the app reads hardware or controls a printer.
 
@@ -101,9 +101,9 @@ Connect the web service to the worker with `STUDIO_CAD_SOCKET`. Keep the provide
 1. Describe the purpose of the part and its important dimensions. Answer any questions in the same conversation.
 2. Review the measured preview, editable features, and dimension results. Download the FreeCAD document to inspect it in detail.
 3. Select a revision and describe a feature to add, remove, or change. You can return to that design while the worker runs.
-4. Select a saved revision and a slicer profile. Choose **Slice model** to review and download the G-code.
+4. Select the revision you want to slice. Choose **Prepare slice**, select a profile, and start the slice. Download the G-code from the job review.
 
-The provider receives recent messages and selected design context. That context can include feature names, dimensions, and earlier modeling code. Model files, slicer profiles, and G-code stay local. [Design specification](docs/conversational-cad.md)
+The provider receives recent messages and selected design context. That context can include feature names, dimensions, and earlier modeling code. Model files, slicer profiles, and G-code stay local. [Assistant design](docs/conversational-cad.md) · [Workspace design](docs/design-workspace.md)
 
 ## Development and credit
 

@@ -384,7 +384,10 @@ class ProjectStore:
         except Exception:
             with self._lock(identifier):
                 run = self.run(identifier, run_id)
-                run.update(state="failed", phase="failed", message="The design could not be completed. Your previous revision is available.", updated_at=_now())
+                message = "Enmesh could not finish this request. You can retry or edit your description."
+                if run.get("parent_revision_id"):
+                    message += " Your previous revision is available."
+                run.update(state="failed", phase="failed", message=message, updated_at=_now())
                 _save(path, run)
         finally:
             shutil.rmtree(temp, ignore_errors=True)

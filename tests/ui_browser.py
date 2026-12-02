@@ -27,6 +27,8 @@ with sync_playwright() as playwright:
     page.on('pageerror', lambda error: failures.append(str(error)))
     runs = {}
     calls = []
+    slice_calls = []
+    session_role = ['maker']
     new_rev = {'id': 'three', 'measurements': {'width_mm': 15, 'depth_mm': 10, 'height_mm': 5},
                'preview': {'points': [[0,0,0],[15,0,0],[0,10,0]], 'faces': [[0,1,2]]},
                'checks': [{'name': 'Foot length', 'passed': True, 'target_mm': 15,
@@ -34,11 +36,27 @@ with sync_playwright() as playwright:
                'features': [{'label': 'Foot', 'type': 'Part::Box'}]}
     def respond(route):
         path = route.request.url.split('/api/', 1)[-1]
-        data = {'session': {'role': 'maker', 'oidc': True}, 'profiles': [{'id': 'sample', 'name': 'Sample profile'}],
+        queued_job = {'id': 'new-job', 'source_name': 'Revised guide', 'status': 'ready',
+                      'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z',
+                      'source_revision': {'revision_id': 'changed'},
+                      'review': {'source': {'sha256': 'b' * 64},
+                                 'artifact': {'sha256': 'c' * 64, 'size': 100}, 'review': {}}}
+        data = {'session': {'role': session_role[0], 'oidc': True},
+                'profiles': [{'id': 'sample', 'name': 'Sample profile'},
+                             {'id': 'long', 'name': 'A long profile name for narrow screens'}],
                 'assistant': {'configured': True}, 'projects': [{'id': key, 'name': key} for key in projects],
-                'jobs': [{'id': 'old-job', 'source_name': 'Previous job', 'status': 'ready',
+                'jobs': ([queued_job] if slice_calls else []) +
+                        [{'id': 'old-job', 'source_name': 'Previous job', 'status': 'ready',
                           'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z', 'review': {}}]}
         parts = path.split('/')
+        if path == 'projects' and route.request.method == 'POST':
+            projects['fresh'] = {'id': 'fresh', 'messages': [], 'revisions': []}
+            route.fulfill(status=201, json=projects['fresh'])
+            return
+        if len(parts) == 5 and parts[0] == 'projects' and parts[2] == 'revisions' and parts[4] == 'slice':
+            slice_calls.append((parts[1], parts[3], route.request.post_data_json))
+            route.fulfill(status=202, json={'id': 'new-job', 'status': 'queued'})
+            return
         answer = projects.get(parts[1]) if len(parts) == 2 and parts[0] == 'projects' else data.get(path)
         if len(parts) >= 3 and parts[2] == 'runs':
             pid = parts[1]
@@ -65,7 +83,7 @@ with sync_playwright() as playwright:
     assert page.locator('#reviewCard').is_hidden()
     page.locator('#projects button[data-project="cup"]').click()
     page.get_by_text('Outside diameter', exact=True).wait_for()
-    assert 'Floor' in page.locator('#geometry').inner_text()
+    assert 'Floor' in page.locator('#measurements').inner_text()
     page.locator('#designHistory summary').click()
     page.locator('#projects button[data-project="plate"]').click()
     page.get_by_text('Length × width × thickness', exact=True).wait_for(timeout=3000)
@@ -73,7 +91,7 @@ with sync_playwright() as playwright:
     page.locator('#jobHistory summary').click()
     page.locator('#jobs button[data-job="old-job"]').click()
     assert page.locator('#reviewCard').is_visible()
-    assert page.locator('#sourceName').is_hidden()
+    assert page.locator('.preview-card').is_hidden()
     assert page.locator('#sliceRevision').is_hidden()
     assert not page.locator('#jobHistory').evaluate('(node) => node.open')
     page.locator('#importTab').click()
@@ -81,8 +99,10 @@ with sync_playwright() as playwright:
     assert page.locator('#importCard').is_visible()
     assert page.locator('#geometry svg').count() == 0
     page.locator('#model').set_input_files({'name': 'cup.FCStd', 'mimeType': 'application/octet-stream', 'buffer': b'preview fixture'})
+    assert page.locator('#importCard').is_visible()
+    assert page.locator('#assistantCard').is_hidden()
     page.locator('#previewImport').click()
-    page.get_by_text('Import · cup.FCStd').wait_for()
+    page.locator('#sourceName').get_by_text('Import · cup.FCStd').wait_for()
     assert page.locator('#geometry svg').count() == 1
     assert page.locator('#sliceRevision').is_enabled()
     page.locator('#designHistory summary').click()
@@ -97,6 +117,7 @@ with sync_playwright() as playwright:
     runs['plate'] = {'id': 'run1', 'state': 'ready', 'revision_id': 'three', 'message': 'Foot ready'}
     projects['plate']['revisions'].append(new_rev)
     page.get_by_text('Revision ready for review.').wait_for()
+    page.locator('#revisionDetails').evaluate('(node) => node.open = true')
     page.get_by_text('Foot length', exact=True).wait_for()
     assert page.locator('#geometry svg line').count() == 3
     assert page.locator('#revision').input_value() == 'three'
@@ -115,6 +136,73 @@ with sync_playwright() as playwright:
     assert page.locator('#geometry svg').count() == 0
     assert page.locator('#sliceRevision').is_disabled()
     assert not failures, failures
+    for width, height in [(1440, 900), (390, 844)]:
+        runs.clear()
+        projects.pop('fresh', None)
+        screen = browser.new_page(viewport={'width': width, 'height': height}, is_mobile=width < 600)
+        errors = []
+        screen.on('pageerror', lambda error: errors.append(str(error)))
+        screen.route('**/api/**', respond)
+        screen.goto('http://127.0.0.1:' + str(server.server_port) + '/index.html')
+        screen.locator('#newProject').click()
+        screen.locator('#message').fill('Make a guide with a through bore')
+        screen.locator('#sendMessage').click()
+        screen.get_by_text('Building and inspecting the model', exact=False).wait_for()
+        assert calls[-1]['revision_id'] is None
+        projects['fresh']['revisions'].append({**new_rev, 'id': 'base'})
+        runs['fresh'] = {'id': 'run1', 'state': 'ready', 'revision_id': 'base'}
+        screen.get_by_text('Revision ready for review.').wait_for()
+        assert screen.locator('#revision').input_value() == 'base'
+        assert screen.locator('#geometry svg').count() == 1
+        screen.locator('#message').fill('Add two mounting holes')
+        screen.locator('#sendMessage').click()
+        screen.get_by_text('Building and inspecting the model', exact=False).wait_for()
+        assert calls[-1]['revision_id'] == 'base'
+        projects['fresh']['revisions'].append({**new_rev, 'id': 'changed'})
+        runs['fresh'] = {'id': 'run1', 'state': 'ready', 'revision_id': 'changed'}
+        screen.get_by_text('Revision ready for review.').wait_for()
+        assert screen.locator('#revision').input_value() == 'changed'
+        assert screen.locator('#prepareSlice').is_visible()
+        screen.locator('#prepareSlice').click()
+        assert screen.locator('#sliceSetup').is_visible()
+        screen.locator('#viewAngle').select_option('top')
+        assert screen.locator('#sliceSetup').is_visible()
+        screen.locator('#profile').select_option('sample')
+        screen.locator('#sliceRevision').click()
+        screen.get_by_text('Slice queued', exact=False).wait_for()
+        assert slice_calls[-1] == ('fresh', 'changed', {'profile_id': 'sample'})
+        screen.locator('#reviewCard').wait_for(state='visible')
+        assert screen.get_by_text('Download G-code').is_visible()
+        screen.locator('#viewAngle').select_option('front')
+        assert screen.locator('#reviewCard').is_visible()
+        assert screen.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+        if width < 600:
+            for button in screen.locator('button:visible').all():
+                assert button.bounding_box()['width'] <= width
+        assert not errors, errors
+        screen.close()
+    narrow = browser.new_page(viewport={'width': 320, 'height': 700}, is_mobile=True)
+    narrow.route('**/api/**', respond)
+    narrow.goto('http://127.0.0.1:' + str(server.server_port) + '/index.html')
+    narrow.locator('#designHistory summary').click()
+    narrow.locator('#projects button[data-project="plate"]').click()
+    narrow.locator('#prepareSlice').click()
+    narrow.locator('#profile').select_option('long')
+    assert narrow.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+    assert narrow.locator('#viewAngle').evaluate('(el) => parseFloat(getComputedStyle(el).paddingRight) >= 32')
+    assert narrow.locator('#profile').evaluate('(el) => parseFloat(getComputedStyle(el).paddingRight) >= 32')
+    narrow.close()
+    session_role[0] = 'viewer'
+    viewer = browser.new_page(viewport={'width': 1024, 'height': 768})
+    viewer.route('**/api/**', respond)
+    viewer.goto('http://127.0.0.1:' + str(server.server_port) + '/index.html')
+    viewer.locator('#designHistory summary').click()
+    viewer.locator('#projects button[data-project="plate"]').click()
+    viewer.locator('#geometry svg').wait_for()
+    assert viewer.locator('#newProject').is_hidden()
+    assert viewer.locator('#prepareSlice').is_hidden()
+    assert viewer.locator('#sliceRevision').is_hidden()
+    viewer.close()
     browser.close()
 server.shutdown()
-print('DOM preview and source switching passed')
+print('Workspace describe, revise, slice and source switching passed')
