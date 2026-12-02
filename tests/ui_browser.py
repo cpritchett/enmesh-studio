@@ -126,7 +126,8 @@ with sync_playwright() as playwright:
     page.locator('#sendMessage').click()
     page.get_by_text('Building and inspecting the model', exact=False).wait_for()
     runs['plate'] = {'id': 'run1', 'state': 'failed', 'message': 'Cannot measure this edit.'}
-    page.get_by_text('Cannot measure this edit.').wait_for()
+    expect(page.locator('#previewStatus')).to_have_text('Preview failed. Cannot measure this edit.')
+    expect(page.locator('#geometry svg')).to_be_visible()
     assert page.locator('#revision').input_value() == 'three'
     page.locator('#message').fill('Try a separate change')
     page.locator('#sendMessage').click()
@@ -149,10 +150,16 @@ with sync_playwright() as playwright:
         screen.locator('#message').fill('Make a guide with a through bore')
         screen.locator('#sendMessage').click()
         screen.get_by_text('Building and inspecting the model', exact=False).wait_for()
+        progress = screen.locator('.preview-card #previewStatus')
+        expect(progress).to_be_in_viewport()
+        expect(progress).to_contain_text('attempt 1')
+        runs['fresh'].update(phase='repairing', attempt=2)
+        expect(progress).to_contain_text('Revising the build · attempt 2')
         assert calls[-1]['revision_id'] is None
         projects['fresh']['revisions'].append({**new_rev, 'id': 'base'})
         runs['fresh'] = {'id': 'run1', 'state': 'ready', 'revision_id': 'base'}
         screen.get_by_text('Revision ready for review.').wait_for()
+        expect(progress).to_be_hidden()
         assert screen.locator('#revision').input_value() == 'base'
         assert screen.locator('#geometry svg').count() == 1
         screen.locator('#message').fill('Add two mounting holes')
@@ -194,6 +201,29 @@ with sync_playwright() as playwright:
         expect(workspace).not_to_contain_text('G-code ready.')
         assert not errors, errors
         screen.close()
+    projects['unfinished'] = {'id': 'unfinished', 'messages': [], 'revisions': []}
+    problem = browser.new_page(**playwright.devices['iPhone 13'])
+    problem.route('**/api/**', respond)
+    runs['unfinished'] = {'id': 'pending', 'state': 'queued'}
+    problem.goto(f'http://127.0.0.1:{server.server_port}/index.html?design=unfinished')
+    status = problem.locator('#previewStatus')
+    expect(status).to_have_text('Waiting to start…')
+    runs['unfinished'].update(state='needs_input', message='How wide is the opening?')
+    expect(status).to_contain_text('Waiting for your answer')
+    expect(problem.locator('#assistantNotice')).to_have_text('How wide is the opening?')
+    problem.locator('#message').fill('Make the opening 8 mm wide')
+    problem.locator('#sendMessage').click()
+    expect(status).to_contain_text('Building')
+    runs['unfinished'].update(state='failed', message='Cannot measure the opening.',
+                              message_input='Make the opening 8 mm wide')
+    for reload_page in (False, True):
+        if reload_page:
+            problem.reload()
+        expect(status).to_have_text('Preview failed. Cannot measure the opening.')
+        expect(status).to_be_visible()
+        expect(problem.locator('#message')).to_have_value('Make the opening 8 mm wide')
+        expect(problem.locator('#geometry svg')).to_have_count(0)
+    problem.close()
     # A session can expire before project creation or before the assistant run starts.
     for with_revision in (False, True):
         runs.clear()
@@ -228,7 +258,7 @@ with sync_playwright() as playwright:
         assert len(calls) == starting_calls
         recovery.unroute(endpoint, reject_submission)
         recovery.locator('#sendMessage').click()
-        expect(recovery.locator('#assistantNotice')).to_contain_text('Building')
+        expect(recovery.locator('#previewStatus')).to_contain_text('Building')
         assert len(calls) == starting_calls + 1
         assert calls[-1]['message'] == draft
         assert calls[-1]['revision_id'] == ('one' if with_revision else None)

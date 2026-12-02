@@ -46,6 +46,12 @@
     .preview-card { grid-column: 1; grid-row: 1 / span 2; min-width: 0; }
     .preview-card h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .preview-card .cardbody { padding: 0; }
+    #previewStatus { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: #edf2fa; color: #243e66; overflow-wrap: anywhere; }
+    #previewStatus:empty { display: none; }
+    #previewStatus.busy::before { content: ''; flex: 0 0 12px; height: 12px; border: 2px solid #bac9df; border-top-color: #2953ac; border-radius: 50%; animation: preview-spin 1s linear infinite; }
+    @keyframes preview-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #previewStatus.busy::before { animation: none; } }
+    .workspace-empty.has-preview-status .preview-empty { visibility: hidden; }
     .preview-top { position: relative; aspect-ratio: 2.05; min-height: 350px; background: #e7edf2; overflow: hidden; display: grid; align-items: center; }
     .preview-top::before { content: ""; position: absolute; inset: -50%; background-image: linear-gradient(30deg, transparent 49.5%, #cfdae4 50%, transparent 50.5%), linear-gradient(150deg, transparent 49.5%, #cfdae4 50%, transparent 50.5%); background-size: 50px 50px; opacity: .5; pointer-events: none; }
     .view-toolbar { position: absolute; z-index: 1; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -126,9 +132,11 @@
       .preview-top { min-height: 0; aspect-ratio: 1.5; }
       .preview-empty { min-height: 220px; }
       .grid { grid-template-columns: 1fr; }
-      .workspace-empty .preview-card { display: none; }
-      .workspace-empty .design-grid > .source-tabs { grid-row: 1; border-top: 0; }
-      .workspace-empty #assistantCard, .workspace-empty #importCard { grid-row: 2; }
+      .workspace-empty:not(.has-preview-status) .preview-card { display: none; }
+      .workspace-empty.has-preview-status .preview-top,
+      .workspace-empty.has-preview-status .preview-footer { display: none; }
+      .workspace-empty:not(.has-preview-status) .design-grid > .source-tabs { grid-row: 1; border-top: 0; }
+      .workspace-empty:not(.has-preview-status) #assistantCard, .workspace-empty #importCard { grid-row: 2; }
     }
     @media (max-width: 520px) {
       .app-header { position: relative; }
@@ -187,6 +195,7 @@
       <section class="card preview-card" aria-labelledby="previewHeading">
         <h2 id="previewHeading">Measured preview</h2>
         <div class="cardbody">
+          <div id="previewStatus" role="status"></div>
           <div class="preview-top">
             <div class="view-toolbar"><strong>Model view</strong><label class="select-wrap"><span class="sr">View angle</span><select id="viewAngle" aria-label="View angle"><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label></div>
             <div id="geometry"><div class="preview-empty muted">A preview appears after you create or import a model.</div></div>
@@ -328,7 +337,28 @@
     }
     window.history.replaceState(null, '', url);
   }
+  const previewStatus = document.getElementById('previewStatus');
+  function setPreviewStatus(text = '', busy = false) {
+    if (previewStatus.textContent !== text) previewStatus.textContent = text;
+    previewStatus.classList.toggle('busy', busy);
+    document.getElementById('main').classList.toggle('has-preview-status', Boolean(text));
+  }
+  function showRunOutcome(run) {
+    if (run.state === 'ready') {
+      setPreviewStatus();
+      assistantNotice.textContent = 'Revision ready for review.';
+    } else if (run.state === 'needs_input') {
+      setPreviewStatus('Waiting for your answer in the design conversation.');
+      assistantNotice.textContent = run.message;
+    } else {
+      const status = run.state === 'interrupted' ? 'Preview interrupted.' : 'Preview failed.';
+      setPreviewStatus([status, run.message].filter(Boolean).join(' '));
+      const input = document.getElementById('message');
+      if (run.state === 'failed' && !input.value && run.message_input) input.value = run.message_input;
+    }
+  }
   function setWorking(working) {
+    if (!working && previewStatus.classList.contains('busy')) setPreviewStatus();
     watchingRun = working;
     sendButton.disabled = working || !assistantConfigured || !canMake;
     revisionSelect.disabled = working || !currentProject?.revisions?.length;
@@ -351,6 +381,7 @@
   describeTab.onclick = () => { if (describeTab.getAttribute('aria-selected') !== 'true') { clearActive(); chooseMode('describe'); } };
   importTab.onclick = () => { if (importTab.getAttribute('aria-selected') !== 'true') { clearActive(); chooseMode('import'); } };
   function clearActive() {
+    setPreviewStatus();
     sourceEpoch++;
     activeSource = null;
     showSliceSetup(false);
@@ -590,6 +621,7 @@
     measurementsNode.append(list);
   }
   function renderProject(project, preferredRevision) {
+    setPreviewStatus();
     currentProject = project;
     showSliceSetup(false);
     assistantNotice.textContent = '';
@@ -693,7 +725,8 @@
       const latest = await request(`/api/projects/${encodeURIComponent(id)}/runs/latest`);
       if (epoch !== sourceEpoch || !latest) return;
       if (['queued', 'working'].includes(latest.state)) await followRun(id, latest, epoch);
-      else if (['failed', 'interrupted', 'needs_input'].includes(latest.state)) assistantNotice.textContent = latest.message;
+      else if (['failed', 'interrupted', 'needs_input'].includes(latest.state) &&
+               (!selectedRevision || latest.parent_revision_id === selectedRevision.id)) showRunOutcome(latest);
     } finally {
       if (epoch === sourceEpoch) setWorking(false);
     }
@@ -728,9 +761,7 @@
         const project = await request(path);
         if (epoch !== sourceEpoch) return;
         renderProject(project, run.revision_id || selectedRevision?.id);
-        const input = document.getElementById('message');
-        if (run.state === 'failed' && !input.value && run.message_input) input.value = run.message_input;
-        assistantNotice.textContent = run.state === 'ready' ? 'Revision ready for review.' : run.message;
+        showRunOutcome(run);
         if (run.state === 'ready' && window.matchMedia('(max-width: 800px)').matches) {
           workbenchTitle.scrollIntoView({block: 'start'});
         }
@@ -738,8 +769,8 @@
         return;
       }
       const phase = {planning: 'Planning the model', repairing: 'Revising the build', building: 'Building and inspecting the model'};
-      assistantNotice.textContent = run.state === 'queued' ? 'Waiting to start…' :
-        (phase[run.phase] || 'Working on the model') + (run.attempt ? ' · attempt ' + run.attempt : '');
+      setPreviewStatus(run.state === 'queued' ? 'Waiting to start…' :
+        (phase[run.phase] || 'Working on the model') + (run.attempt ? ' · attempt ' + run.attempt : ''), true);
       await new Promise(resolve => setTimeout(resolve, 1000));
       if (epoch !== sourceEpoch) return;
       try {
@@ -747,7 +778,7 @@
       } catch (error) {
         if (epoch !== sourceEpoch) return;
         if (!(error instanceof TypeError)) throw error;
-        assistantNotice.textContent = 'Connection lost. Reconnecting to this turn…';
+        setPreviewStatus('Connection lost. Reconnecting to this turn…', true);
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
     }
@@ -787,8 +818,11 @@
       sessionStorage.removeItem(key);
       if (epoch !== sourceEpoch) return;
       if (input.value.trim() === message) input.value = '';
-      const bubble = paragraph(messagesNode, message, 'message user');
-      bubble.scrollIntoView({block: 'nearest'});
+      messagesNode.classList.remove('hidden');
+      paragraph(messagesNode, message, 'message user');
+      assistantNotice.textContent = '';
+      setPreviewStatus('Waiting for the preview…', true);
+      previewStatus.scrollIntoView({block: 'nearest'});
       clearSelectedJob();
       document.getElementById('reviewCard').classList.add('hidden');
       document.getElementById('evidenceCard').classList.add('hidden');
