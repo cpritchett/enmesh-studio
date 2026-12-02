@@ -62,6 +62,34 @@ def _run(command: list[str], *, env: dict[str, str] | None = None, timeout: int)
         raise PipelineError(f"{Path(command[0]).name} exited with status {completed.returncode}: {detail}")
 
 
+def _freecad_launch(freecad: str, env: dict[str, str]) -> Path:
+    program = Path(freecad)
+    if "FreeCAD.app" in program.parts:
+        index = program.parts.index("FreeCAD.app")
+        resources = Path(*program.parts[:index + 1]) / "Contents" / "Resources"
+        if (resources / "bin" / "python").is_file():
+            program = resources / "bin" / "python"
+            env["PYTHONPATH"] = str(resources / "lib") + os.pathsep + env.get("PYTHONPATH", "")
+    return program
+
+
+def inspect_model(source: Path, *, freecad: str) -> dict[str, Any]:
+    """Measure an imported model and return a bounded CAD-derived mesh."""
+    if not source.is_file() or not 0 < source.stat().st_size <= 32 * 1024 * 1024:
+        raise PipelineError("The FreeCAD model is empty or too large.")
+    with tempfile.TemporaryDirectory(prefix="model-preview-") as temporary:
+        result = Path(temporary) / "preview.json"
+        env = os.environ.copy()
+        env["FCAD_INPUT"] = str(source)
+        env.pop("STL_OUTPUT", None)
+        env["PREVIEW_OUTPUT"] = str(result)
+        program = _freecad_launch(freecad, env)
+        _run([str(program), str(EXPORT_SCRIPT)], env=env, timeout=120)
+        report = json.loads(result.read_text(encoding="utf-8"))
+        report["source_sha256"] = _digest(source)
+        return report
+
+
 def inspect_gcode(path: Path) -> dict[str, Any]:
     """Read executable commands while keeping comments out of inferred tool use."""
     if not path.is_file() or path.stat().st_size == 0:
@@ -130,13 +158,7 @@ def export_stl(source: Path, stl: Path, freecad: str) -> None:
     env = os.environ.copy()
     env["FCAD_INPUT"] = str(source)
     env["STL_OUTPUT"] = str(stl)
-    freecad_program = Path(freecad)
-    if "FreeCAD.app" in freecad_program.parts:
-        app_index = freecad_program.parts.index("FreeCAD.app")
-        resources = Path(*freecad_program.parts[: app_index + 1]) / "Contents" / "Resources"
-        if (resources / "bin" / "python").is_file():
-            freecad_program = resources / "bin" / "python"
-            env["PYTHONPATH"] = str(resources / "lib") + os.pathsep + env.get("PYTHONPATH", "")
+    freecad_program = _freecad_launch(freecad, env)
     _run([str(freecad_program), str(EXPORT_SCRIPT)], env=env, timeout=180)
     if not stl.is_file() or stl.stat().st_size == 0:
         raise PipelineError("FreeCAD did not produce a nonempty mesh.")
@@ -149,6 +171,8 @@ def run_job(
     *,
     freecad: str,
     orca: str,
+    inspected_mesh: Path | None = None,
+    expected_mesh_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Generate one reviewed G-code file from an FCStd document.
 
@@ -177,13 +201,28 @@ def run_job(
             json.loads(setting.read_text(encoding="utf-8"))
         except (UnicodeError, ValueError) as error:
             raise PipelineError(f"The selected Orca profile is invalid JSON: {setting.name}") from error
+    if inspected_mesh is None and not EXPORT_SCRIPT.is_file():
+        raise PipelineError("The FreeCAD export script is missing.")
+    if (inspected_mesh is None) != (expected_mesh_sha256 is None):
+        raise PipelineError("The inspected mesh and digest must be supplied together.")
+
     source_before = _digest(source)
     with tempfile.TemporaryDirectory(prefix="slice-", dir=job_dir) as temporary:
         work = Path(temporary)
         stl = work / "model.stl"
         sliced = work / "orca"
         sliced.mkdir()
-        export_stl(source, stl, freecad)
+        if inspected_mesh is None:
+            export_stl(source, stl, freecad)
+        else:
+            inspected_mesh = Path(inspected_mesh).resolve()
+            if not inspected_mesh.is_relative_to(job_dir) or not inspected_mesh.is_file():
+                raise PipelineError("The inspected mesh is missing from the job snapshot.")
+            if _digest(inspected_mesh) != expected_mesh_sha256:
+                raise PipelineError("The inspected mesh changed before slicing.")
+            shutil.copyfile(inspected_mesh, stl)
+        if not stl.is_file() or stl.stat().st_size == 0:
+            raise PipelineError("FreeCAD did not produce a nonempty mesh.")
         command = [
             orca,
             str(stl),
@@ -201,10 +240,13 @@ def run_job(
         evidence = inspect_gcode(generated)
         if _digest(source) != source_before:
             raise PipelineError("The source changed during slicing. Start a new job.")
+        if expected_mesh_sha256 is not None and (_digest(stl) != expected_mesh_sha256 or _digest(inspected_mesh) != expected_mesh_sha256):
+            raise PipelineError("The inspected mesh changed during slicing.")
         report = {
             "status": "review_ready",
             "review_version": 1,
             "source": {"name": source.name, "size": source.stat().st_size, "sha256": source_before},
+            "mesh": {"name": "source.stl", "sha256": expected_mesh_sha256} if expected_mesh_sha256 else {"name": "model.stl", "sha256": _digest(stl)},
             "artifact": {"name": "output.gcode", "size": generated.stat().st_size, "sha256": _digest(generated)},
             "profile": {
                 "id": profile.get("id"),

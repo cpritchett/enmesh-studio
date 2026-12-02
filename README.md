@@ -1,23 +1,24 @@
 # Enmesh Studio
 
-Describe a rectangular part in the browser or upload a FreeCAD document. The assistant asks for dimensions. FreeCAD builds the model on your computer. Review its dimensions, ask for changes, and choose a revision to slice with OrcaSlicer. Each slice includes downloadable G-code and a review report.
+Describe a single-solid part in the browser, change its editable features, or import a FreeCAD model. Review the measured shape, choose a profile, and slice with OrcaSlicer. Each completed job includes downloadable G-code and a review report.
 
 Enmesh Studio builds on [the original Hermes workflow](https://github.com/PermissionWest9850/hermes-kobra-s1) by PermissionWest9850. The original project established the FreeCAD export and Orca command sequence. This fork adds a local web interface and stores each job's source, selected preset references, generated file, and review result. [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Current workflow
 
-1. Install FreeCAD and OrcaSlicer locally. Prepare the machine, process, and filament presets in your OrcaSlicer installation.
+1. Set up the [isolated CAD worker](docs/cad-worker.md). Install OrcaSlicer and prepare its machine, process, and filament presets.
 2. Add a named profile that points to those three preset files. The profile describes slicing inputs. It contains no printer address or credential.
 3. Start the local server and open it in a browser.
-4. Upload a FreeCAD document and select a profile. The application exports a mesh, runs OrcaSlicer, and saves the output as one job.
-5. Read the review report. Download the generated G-code if the job completed.
+4. Choose **Describe a part** to build a model with the assistant. Choose **Import a model** to select an existing single-solid FreeCAD document.
+5. Review the selected revision or imported file. For an import, choose **Preview model** to inspect the geometry and dimensions.
+6. Choose **Prepare slice** for the model in view. Select a slicer profile, start the slice, and review the result. Open **Jobs** to revisit an earlier slice.
 
 A profile is a small record for one set of slicer inputs. Keep the installed Orca presets as the source of machine and material settings. The first milestone does not need a board or material-system inventory. That inventory can be added when the app reads hardware or controls a printer.
 
 ## Requirements
 
 - Python 3.11 or later. Install `requirements-oidc.txt` for OIDC sign-in.
-- An installed FreeCAD command that can open a `.FCStd` document and export a mesh.
+- A Linux container runtime and a local CAD supervisor for design, import, and mesh export. See the [worker setup](docs/cad-worker.md).
 - An installed OrcaSlicer command with machine, process, and filament preset files.
 - A local browser.
 
@@ -93,16 +94,20 @@ A failed export or slice remains visible in its job record. Retry a transient fa
 
 ## Design a part with the assistant
 
-Set `OPENAI_API_KEY` in the server environment before you start the application. You can supply the key from your password manager. The assistant uses `gpt-4.1-mini` by default. To select another OpenAI model that supports structured outputs, set `OPENAI_MODEL`.
+Set `OPENAI_API_KEY` in the server environment before you start the application. You can supply the key from your password manager. The assistant uses the `gpt-5.4-2026-03-05` snapshot by default. To select another OpenAI model that supports structured outputs, set `OPENAI_MODEL`.
 
-1. Open the local interface and describe a rectangular plate. Include the length, width, and thickness.
-2. For two holes, give their diameter and center spacing. The builder places the pair along the length and centers it on the plate.
-3. Review the measured top view and the thickness. Ask for a change to create another editable revision.
-4. Select a revision and slicer profile. Choose **Slice this revision** to produce its review and G-code.
+Connect the web service to the worker with `STUDIO_CAD_SOCKET`. Keep the provider key in the web service. A file import requires the worker and works without a provider key.
 
-The assistant supports plain plates and plates with two circular through holes. OpenAI receives the recent conversation and the selected dimensions. FreeCAD documents, printer profiles, and G-code stay on the server. You can use the upload workflow without an API key. [Design scope](docs/design.md)
+1. Describe the purpose of the part and its important dimensions. Answer any questions in the same conversation.
+2. Review the measured preview, editable features, and dimension results. Download the FreeCAD document to inspect it in detail.
+3. Select a revision and describe a feature to add, remove, or change. You can return to that design while the worker runs.
+4. Select the revision you want to slice. Choose **Prepare slice**, select a profile, and start the slice. Download the G-code from the job review.
+
+The provider receives recent messages and selected design context. That context can include feature names, dimensions, and earlier modeling code. Model files, slicer profiles, and G-code stay local. [Assistant design](docs/conversational-cad.md) · [Workspace design](docs/design-workspace.md)
 
 ## Development and credit
+
+To run the optional mobile UI regression, install Playwright for Python and its WebKit browser, then run `python3 tests/ui_browser.py`.
 
 Read the [design and milestone scope](docs/design.md). Run the focused tests with `python3 -m unittest discover -s tests`. See [contribution instructions](CONTRIBUTING.md) and the [AI use policy](AI_POLICY.md) before opening a pull request. The inherited code and its author retain the MIT notice in [LICENSE](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md) list external tools and the material this fork derives from the upstream project.
 

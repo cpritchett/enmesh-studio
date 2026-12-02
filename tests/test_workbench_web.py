@@ -1,5 +1,6 @@
 """Integration checks for local upload, job persistence and origin checks."""
 
+import hashlib
 import http.client
 import json
 import tempfile
@@ -25,6 +26,10 @@ class WebMilestoneTests(unittest.TestCase):
         self.profile_path = self.root / "profiles.json"
         profile = {"id": "example", "name": "Example printer", **self.profile_files}
         self.profile_path.write_text(json.dumps([profile]), encoding="utf-8")
+        worker_patch = patch("workbench.web.CadWorker.from_env")
+        self.worker = worker_patch.start().return_value
+        self.addCleanup(worker_patch.stop)
+        self.worker.export_mesh.side_effect = lambda source, mesh: mesh.write_bytes(b"inspected STL")
         self.store = JobStore(self.root / "jobs", _load_profiles(self.profile_path), "freecad", "orca")
         self.server = LocalServer(("127.0.0.1", 0), self.store)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -56,8 +61,22 @@ class WebMilestoneTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"Job did not reach {status}")
 
+    def test_import_preview_requires_maker_and_returns_measured_mesh(self):
+        report = {"source_sha256": hashlib.sha256(b"cad").hexdigest(), "measurements": {"width_mm": 36},
+                  "preview": {"points": [[0, 0, 0]], "faces": []}}
+        with patch.object(self.worker, "inspect", return_value=report) as inspect:
+            status, result = self.request("POST", "/api/models/preview", body=b"cad",
+                                          headers={"Content-Type": "application/octet-stream",
+                                                   "X-File-Name": "cup.FCStd"})
+        self.assertEqual((status, result), (200, report))
+        inspect.assert_called_once()
+        status, _ = self.request("POST", "/api/models/preview", body=b"cad",
+                                 headers={"Content-Type": "application/octet-stream",
+                                          "X-File-Name": "../cup.FCStd"})
+        self.assertEqual(status, 400)
+
     def test_upload_review_download_and_profile_snapshot(self):
-        def fake_run(job_dir, source, profile, *, freecad, orca):
+        def fake_run(job_dir, source, profile, *, freecad, orca, inspected_mesh, expected_mesh_sha256):
             self.assertEqual(source.read_bytes(), b"model")
             self.assertEqual(Path(profile["machine"]).read_text(), '{"name":"example"}')
             (job_dir / "output.gcode").write_text("G1 X1\nT0\n", encoding="utf-8")
@@ -86,6 +105,7 @@ class WebMilestoneTests(unittest.TestCase):
         self.server.projects = Mock()
         self.server.projects.revision.return_value = ({"id": revision_id}, source)
         self.server.projects.model_bytes.return_value = b"editable"
+        self.server.projects.mesh_bytes.return_value = b"mesh"
         url = "https://models.example.test/models/result"
 
         def publish(name, files, mark_pending):
@@ -97,7 +117,7 @@ class WebMilestoneTests(unittest.TestCase):
         self.server.manyfold = Mock()
         self.server.manyfold.save.side_effect = publish
         route = f"/api/projects/{project_id}/revisions/{revision_id}/manyfold"
-        with patch("workbench.web.export_stl", side_effect=lambda source, mesh, freecad: mesh.write_bytes(b"mesh")):
+        with patch("workbench.web.export_stl", side_effect=AssertionError("Use the inspected mesh")):
             for _ in range(2):
                 self.assertEqual(self.request("POST", route, body=b"{}", headers={"Content-Type": "application/json"}),
                                  (200, {"url": url}))
@@ -105,7 +125,7 @@ class WebMilestoneTests(unittest.TestCase):
 
     def test_failed_job_can_retry_with_original_profile(self):
         attempts = [RuntimeError("temporary failure"), {"status": "review_ready", "review": {}}]
-        def fake_run(job_dir, source, profile, *, freecad, orca):
+        def fake_run(job_dir, source, profile, *, freecad, orca, inspected_mesh, expected_mesh_sha256):
             outcome = attempts.pop(0)
             if isinstance(outcome, Exception):
                 raise outcome
@@ -208,6 +228,13 @@ class WebMilestoneTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers={**headers, "Content-Type": "application/json"})[0], 403)
         maker = {"Cookie": "__Host-enmesh-session=maker", "Content-Type": "application/json"}
         self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers=maker)[0], 201)
+        project_id = self.server.projects.create()["id"]
+        runs = f"/api/projects/{project_id}/runs"
+        self.assertEqual(self.request("GET", runs + "/latest")[0], 401)
+        self.assertEqual(self.request("GET", runs + "/latest", headers=headers), (200, None))
+        self.assertEqual(self.request("POST", runs, headers=headers, body=b"{}")[0], 403)
+        self.assertEqual(self.request("POST", runs, headers=maker,
+                         body=json.dumps({"request_id": "qa", "revision_id": None, "message": "A part"}).encode())[0], 503)
         self.assertEqual(self.request("POST", "/auth/logout", headers=maker), (200, {"ok": True}))
         self.assertEqual(auth.logged_out, ["maker"])
 

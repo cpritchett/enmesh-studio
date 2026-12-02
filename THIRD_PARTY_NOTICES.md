@@ -10,6 +10,8 @@ Enmesh Studio derives from [the original Hermes workflow](https://github.com/Per
 
 ## OrcaSlicer
 
+The optional worker recipe installs Debian's FreeCAD package when the operator builds an image. The image includes the Debian packages and their copyright files under `/usr/share/doc`. The repository distributes the recipe. Review the included package notices before redistributing an image.
+
 [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) is an external slicer. Its source is licensed under AGPL-3.0. OrcaSlicer also states its interpretation of use behind a web server in its README. This repository calls an installed OrcaSlicer command and refers to preset files that the user provides. It does not include OrcaSlicer source, binaries, or stock preset files. Distributors must review the terms of the OrcaSlicer version that they install or bundle. [OrcaSlicer license](https://github.com/OrcaSlicer/OrcaSlicer/blob/482ea00a1b78f7656bd2b91ee817d3d88ae69642/LICENSE.txt) · [OrcaSlicer README license section](https://github.com/OrcaSlicer/OrcaSlicer/blob/482ea00a1b78f7656bd2b91ee817d3d88ae69642/README.md#license)
 
 ## OIDC Python dependencies
