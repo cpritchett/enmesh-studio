@@ -20,6 +20,8 @@
     .jobs button:hover, .jobs button.active { background: #263e3c; }
     .jobs small { color: #9db4ae; display: block; margin-top: 4px; }
     .project-list { margin-top: 20px; }
+    .account { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .account button { padding: 6px 10px; }
     main { min-width: 0; padding: 32px; }
     h1 { font-size: clamp(27px, 3vw, 36px); letter-spacing: -.05em; margin: 4px 0 22px; }
     h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; }
@@ -67,30 +69,32 @@
     .finding { border-left: 3px solid #cba972; padding: 8px 12px; background: #233431; margin: 8px 0; border-radius: 3px 7px 7px 3px; font-size: 13px; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: #102022; border-radius: 8px; padding: 12px; color: #c5ded3; font-size: 12px; }
     .hidden { display: none !important; }
+    .access-pending .maker-only { display: none !important; }
     #notice { min-height: 22px; margin: 10px 0 0; color: #f6d098; }
     @media(max-width: 1000px) { .design-grid { grid-template-columns: 1fr; } }
     @media(max-width: 900px) { .shell { grid-template-columns: 190px minmax(0,1fr); } main { padding: 22px; } .grid { grid-template-columns: 1fr; } }
     @media(max-width: 620px) { .shell { display: block; } aside { border-right: 0; border-bottom: 1px solid #304346; padding: 15px; } .brand { margin: 0 0 12px; } .jobs { display: flex; overflow-x: auto; } .jobs button { flex: 0 0 170px; } main { padding: 17px 14px 35px; } }
   </style>
 </head>
-<body>
+<body class="access-pending">
 <div class="shell">
   <aside>
     <div class="brand"><span aria-hidden="true">E</span>__APP_NAME__</div>
     <div class="overline">Designs</div>
     <div class="jobs" id="projects" aria-label="Saved designs"></div>
-    <div class="project-list"><button type="button" class="secondary" id="newProject">New design</button></div>
+    <div class="project-list maker-only"><button type="button" class="secondary" id="newProject">New design</button></div>
     <div class="project-list overline">Jobs</div>
     <div class="jobs" id="jobs" aria-label="Saved jobs"></div>
   </aside>
   <main>
+    <div class="account"><span class="muted" id="sessionRole" role="status">Checking access…</span><button type="button" class="secondary hidden" id="signOut">Sign out</button></div>
     <div class="overline">Local print preparation</div>
     <h1>Prepare a print</h1>
     <div class="design-grid">
       <section class="card" aria-labelledby="assistantHeading">
         <div class="cardhead"><h2 id="assistantHeading">Design assistant</h2><span class="muted" id="assistantState" role="status">Checking setup…</span></div>
         <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Design conversation"><p class="muted">Describe a simple plate to start a design.</p></div>
-        <form id="messageForm" class="composer">
+        <form id="messageForm" class="composer maker-only">
           <label for="message">Describe a part or a change</label>
           <textarea id="message" required placeholder="Make a 60 × 30 × 4 mm plate with two 5 mm mounting holes 40 mm apart"></textarea>
           <div class="actions"><button type="submit" class="primary" id="sendMessage">Send</button></div>
@@ -103,7 +107,7 @@
         <div class="cardbody">
           <div class="field"><label for="revision">Revision</label><select id="revision" disabled><option>No revision yet</option></select></div>
           <div id="geometry"><div class="preview-empty muted">A measured preview appears when the assistant creates a model.</div></div>
-          <div class="actions"><a id="downloadModel" class="primary hidden">Download FreeCAD model</a><button type="button" id="sliceRevision" class="secondary" disabled>Slice this revision</button></div>
+          <div class="actions"><a id="downloadModel" class="primary hidden">Download FreeCAD model</a><button type="button" id="sliceRevision" class="secondary maker-only" disabled>Slice this revision</button></div>
           <div id="revisionNotice" role="status" aria-live="polite"></div>
         </div>
       </section>
@@ -113,12 +117,12 @@
         <section class="card" aria-labelledby="prepareHeading">
           <h2 id="prepareHeading">FreeCAD to G-code</h2>
           <div class="cardbody">
-            <form id="uploadForm">
+            <form id="uploadForm" class="maker-only">
               <div class="field"><label for="model">FreeCAD model</label><input id="model" type="file" accept=".FCStd,.fcstd" required></div>
               <div class="field"><label for="profile">Slicer profile</label><select id="profile" required></select></div>
               <button type="submit" id="sliceButton" class="primary">Slice model</button>
             </form>
-            <p class="hint">The selected profile supplies the machine, process, and filament settings. Your model stays on this computer.</p>
+            <p class="hint maker-only">The selected profile supplies the machine, process, and filament settings. Your model stays on this computer.</p>
             <div id="notice" role="status" aria-live="polite"></div>
           </div>
         </section>
@@ -153,6 +157,8 @@
   const sendButton = document.getElementById('sendMessage');
   const sliceRevisionButton = document.getElementById('sliceRevision');
   const downloadModel = document.getElementById('downloadModel');
+  const signOut = document.getElementById('signOut');
+  let canMake = false;
   let currentProject = null;
   let selectedRevision = null;
   let assistantConfigured = false;
@@ -161,6 +167,7 @@
 
   async function request(path, options) {
     const response = await fetch(path, {cache: 'no-store', ...options});
+    if (response.status === 401) window.location.assign('/auth/login');
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'The request failed');
     return data;
@@ -293,7 +300,7 @@
     preview(selectedRevision && selectedRevision.measurements);
     downloadModel.classList.toggle('hidden', !selectedRevision);
     if (selectedRevision) downloadModel.href = `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/model`;
-    sliceRevisionButton.disabled = !selectedRevision || !document.getElementById('profile').value;
+    sliceRevisionButton.disabled = !canMake || !selectedRevision || !document.getElementById('profile').value;
     revisionNotice.textContent = '';
     projectsNode.querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.project === project.id));
   }
@@ -347,7 +354,7 @@
       renderProject(project);
       await refreshProjects();
     } catch (error) { assistantNotice.textContent = error.message; }
-    finally { sendButton.disabled = false; }
+    finally { sendButton.disabled = !canMake || !assistantConfigured; }
   };
   sliceRevisionButton.onclick = async () => {
     if (!currentProject || !selectedRevision) return;
@@ -363,7 +370,7 @@
       await refresh();
       document.getElementById('reviewCard').scrollIntoView({behavior: 'smooth', block: 'start'});
     } catch (error) { revisionNotice.textContent = error.message; }
-    finally { sliceRevisionButton.disabled = false; }
+    finally { sliceRevisionButton.disabled = !canMake; }
   };
   function renderJob(job) {
     selectedJob = job.id;
@@ -422,7 +429,7 @@
         try { await request('/api/jobs/' + job.id + '/retry', {method: 'POST'}); await refresh(); }
         catch (error) { noticeNode.textContent = error.message; }
       };
-      reviewNode.append(retry);
+      if (canMake) reviewNode.append(retry);
     }
     if (job.status !== 'ready') line(evidenceNode, 'Status', job.status);
     for (const button of jobsNode.querySelectorAll('button')) button.classList.toggle('active', button.dataset.job === job.id);
@@ -464,9 +471,40 @@
       noticeNode.textContent = 'Slice queued.';
       await refresh();
     } catch (error) { noticeNode.textContent = error.message; }
-    finally { button.disabled = false; }
+    finally { button.disabled = !canMake; }
+  };
+  signOut.onclick = async () => {
+    signOut.disabled = true;
+    try {
+      await request('/auth/logout', {method: 'POST'});
+      const signedOut = document.createElement('main');
+      heading(signedOut, 'Signed out of Enmesh Studio');
+      paragraph(signedOut, 'Your local studio session ended.');
+      const signIn = document.createElement('a');
+      signIn.className = 'primary';
+      signIn.href = '/auth/login';
+      signIn.textContent = 'Sign in';
+      signedOut.append(signIn);
+      clearTimeout(refreshTimer);
+      document.body.replaceChildren(signedOut);
+    } catch (error) {
+      noticeNode.textContent = error.message;
+      signOut.disabled = false;
+    }
   };
   async function initialize() {
+    try {
+      const session = await request('/api/session');
+      canMake = session.role === 'maker';
+      document.getElementById('sessionRole').textContent = canMake ? 'Maker access' : 'Viewer access';
+      document.querySelectorAll('.maker-only').forEach(node => node.classList.toggle('hidden', !canMake));
+      document.body.classList.remove('access-pending');
+      signOut.classList.toggle('hidden', !session.oidc);
+    } catch (error) {
+      document.getElementById('sessionRole').textContent = 'Sign-in required';
+      noticeNode.textContent = error.message;
+      return;
+    }
     try {
       const profiles = await request('/api/profiles');
       const select = document.getElementById('profile');
@@ -483,7 +521,7 @@
       const assistant = await request('/api/assistant');
       assistantConfigured = Boolean(assistant.configured);
       document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : 'API key needed';
-      sendButton.disabled = !assistantConfigured;
+      sendButton.disabled = !canMake || !assistantConfigured;
       await refreshProjects();
     } catch (error) {
       document.getElementById('assistantState').textContent = 'Unavailable';

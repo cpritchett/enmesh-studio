@@ -7,9 +7,9 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from workbench.web import JobStore, LocalServer, _load_profiles
+from workbench.web import JobStore, LocalHandler, LocalServer, _load_profiles
 
 
 class WebMilestoneTests(unittest.TestCase):
@@ -158,6 +158,45 @@ class WebMilestoneTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/jobs", body=b"model", headers={**common, "Origin": "https://external.example"})[0], 403)
         self.assertEqual(self.request("POST", "/api/jobs", body=b"model", headers={**common, "X-File-Name": "../example.FCStd"})[0], 400)
         self.assertEqual(self.request("POST", "/api/jobs", body=b"model", headers={**common, "X-Profile-Id": "unknown"})[0], 400)
+
+    def test_oidc_session_enforces_viewer_and_maker_roles(self):
+        class Auth:
+            def __init__(self):
+                self.logged_out = []
+
+            def role(self, session):
+                return {"viewer": "viewer", "maker": "maker"}.get(session)
+
+            def logout(self, session):
+                self.logged_out.append(session)
+
+        auth = Auth()
+        self.server.auth = auth
+        headers = {"Cookie": "__Host-enmesh-session=viewer"}
+        self.assertEqual(self.request("GET", "/api/session")[0], 401)
+        self.assertEqual(self.request("GET", "/api/profiles")[0], 401)
+        self.assertEqual(self.request("GET", "/api/jobs")[0], 401)
+        self.assertEqual(self.request("GET", "/api/projects")[0], 401)
+        self.assertEqual(self.request("GET", "/api/assistant")[0], 401)
+        self.assertEqual(self.request("GET", "/api/session", headers=headers),
+                         (200, {"role": "viewer", "oidc": True}))
+        self.assertEqual(self.request("GET", "/api/profiles", headers=headers)[0], 200)
+        self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers={**headers, "Content-Type": "application/json"})[0], 403)
+        maker = {"Cookie": "__Host-enmesh-session=maker", "Content-Type": "application/json"}
+        self.assertEqual(self.request("POST", "/api/projects", body=b"{}", headers=maker)[0], 201)
+        self.assertEqual(self.request("POST", "/auth/logout", headers=maker), (200, {"ok": True}))
+        self.assertEqual(auth.logged_out, ["maker"])
+
+    def test_access_log_removes_callback_query(self):
+        handler = object.__new__(LocalHandler)
+        handler.command = "GET"
+        handler.path = "/auth/callback?code=private-code&state=private-state"
+        handler.log_message = Mock()
+        handler.log_request(302)
+        logged = str(handler.log_message.call_args)
+        self.assertIn("/auth/callback", logged)
+        self.assertNotIn("private-code", logged)
+        self.assertNotIn("private-state", logged)
 
 
 if __name__ == "__main__":
