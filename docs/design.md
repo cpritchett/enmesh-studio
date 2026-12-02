@@ -10,6 +10,8 @@ This split follows the native Orca machine, process and filament presets. Printb
 
 ## Design a part in the browser
 
+The template-based milestone below records the initial workflow. The [conversational FreeCAD proposal](conversational-cad.md) specifies the next implementation, its worker boundary, and the owner-selected acceptance part.
+
 The browser displays a conversation beside a dimensioned model preview. A user can describe a part, change its dimensions by asking, and select a revision to slice. FreeCAD produces the editable document locally. Uploading an existing document remains available.
 
 For example, the user asks for a 60 × 24 × 4 mm mounting plate with two 4 mm through-holes. The assistant asks for the hole spacing because it affects fit. The user specifies 40 mm center to center, with the pair centered on the plate. The preview shows the dimensions and hole centers. “Make it 6 mm thick” creates a new revision and keeps both holes through the plate.
