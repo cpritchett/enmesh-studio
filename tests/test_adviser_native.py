@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from workbench.adviser import AdviserError, _native_decision, run_design
+from workbench.adviser import AdviserError, _editable_report_error, _native_decision, run_design
 
 
 class FakeWorker:
@@ -98,6 +98,39 @@ class NativeAdviserTests(unittest.TestCase):
         self.assertEqual(result["state"], "failed")
         self.assertEqual(len(worker.calls), 3)
         self.assertFalse((self.output / "model.FCStd").exists())
+        self.assertIn("Last failure category: CAD build", result["message"])
+        self.assertIn("retry with one change", result["message"])
+        self.assertNotIn("doc.recompute()", json.dumps(result))
+
+    @patch("workbench.adviser._native_decision")
+    def test_repair_receives_bounded_previous_draft_only_in_provider_context(self, decide):
+        draft = "# private generated draft\n" + "a = 1\n" * 6000
+        draft = draft[:30000]
+        decide.side_effect = [
+            {"kind": "edit", "message": "Trying", "program": draft, "checks": []},
+            {"kind": "question", "message": "Please clarify one size.", "program": "", "checks": []},
+        ]
+        worker = FakeWorker(fail_count=1)
+        result = self.run_it(worker)
+        context = decide.call_args.args[0]
+        previous = context["previous_draft"]
+        self.assertTrue(previous["truncated"])
+        self.assertLessEqual(len(previous["program"]), 24100)
+        self.assertEqual(previous["sha256"], hashlib.sha256(draft.encode()).hexdigest())
+        self.assertIn("isolated worker error", context["worker_feedback"]["error"])
+        self.assertNotIn("private generated draft", json.dumps(result))
+        self.assertNotIn("previous_draft", json.dumps(result))
+
+    def test_native_boolean_ancestry_is_editable(self):
+        report = {"preview": {"points": [[0, 0, 0]], "faces": [[0, 0, 0]]},
+                  "final_feature": "Cut", "final_tip": "Cut",
+                  "features": [
+                      {"name": "Cut", "type": "Part::Cut", "dependencies": ["Box", "Cylinder"]},
+                      {"name": "Box", "type": "Part::Box", "dependencies": []},
+                      {"name": "Cylinder", "type": "Part::Cylinder", "dependencies": []},
+                      {"name": "Decoy", "type": "Part::Feature", "dependencies": []},
+                  ]}
+        self.assertIsNone(_editable_report_error(report))
 
     @patch("workbench.adviser._native_decision")
     def test_malformed_measurement_request_is_rejected_before_worker(self, decide):
@@ -171,6 +204,36 @@ class NativeAdviserTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"][0]["failed_checks"][0]["target_mm"], 20)
         self.assertEqual([event["phase"] for event in events], ["planning", "building", "repairing"])
         self.assertTrue(all("elapsed_seconds" in event and "remaining_seconds" in event for event in events))
+
+    @patch("workbench.adviser._native_decision")
+    def test_exhausted_measurement_reports_last_numeric_difference(self, decide):
+        decide.return_value = {"kind": "edit", "message": "Trying", "program": "doc.recompute()", "checks": [self.check]}
+        worker = FakeWorker()
+        worker.report_override = {"checks": [{"name": "width", "passed": False,
+                                              "target_mm": 20, "measured_mm": 19,
+                                              "tolerance_mm": 0.1}],
+                                  "preview": {"points": [[0, 0, 0]], "faces": [[0, 0, 0]]},
+                                  "final_feature": "Box", "final_tip": "Box",
+                                  "features": [{"name": "Box", "type": "Part::Box", "dependencies": []}]}
+        result = self.run_it(worker)
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("width measured 19 mm; target 20 ± 0.1 mm", result["message"])
+        self.assertNotIn("doc.recompute()", json.dumps(result))
+
+    @patch("workbench.adviser._native_decision")
+    def test_exhausted_program_error_reports_type_and_line_without_code(self, decide):
+        decide.return_value = {"kind": "edit", "message": "Trying",
+                               "program": "secret_draft = 42", "checks": []}
+
+        class ProgramErrorWorker(FakeWorker):
+            def build(self, program, parent, output, checks):
+                self.calls.append((program, parent, checks))
+                raise RuntimeError("CAD build failed: NameError (generated line 7): unknown name")
+
+        result = self.run_it(ProgramErrorWorker())
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("CAD program near generated line 7", result["message"])
+        self.assertNotIn("secret_draft", json.dumps(result))
 
     @patch("workbench.adviser.time.monotonic", side_effect=[0, 600, 600])
     def test_turn_deadline_stops_before_next_attempt(self, _clock):

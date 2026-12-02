@@ -78,6 +78,25 @@ box.Height=1
                 "program": "open('/job/extra','w').write('x')\nbox=doc.addObject('Part::Box','Box')",
                 "checks": []})
 
+    def test_failed_native_property_has_bounded_program_line_diagnostic(self):
+        with self.assertRaises(ValueError) as failure:
+            self.supervisor.execute({"operation": "build", "parent": None,
+                "program": "box=doc.addObject('Part::Box','Box')\nbox.Length='not a length'",
+                "checks": []})
+        message = str(failure.exception)
+        self.assertIn("CAD build failed: ParserError (generated line 2): syntax error", message)
+        self.assertLessEqual(len(message), 500)
+        self.assertNotIn("Traceback", message)
+        self.assertNotIn("/input/", message)
+
+    def test_diagnostic_redacts_absolute_path(self):
+        with self.assertRaises(ValueError) as failure:
+            self.supervisor.execute({"operation": "build", "parent": None,
+                "program": "raise ValueError('invalid dimension at /etc/passwd')",
+                "checks": []})
+        self.assertIn("invalid dimension at <path>", str(failure.exception))
+        self.assertNotIn("/etc/passwd", str(failure.exception))
+
     def test_hang_is_killed_at_short_qualification_deadline(self):
         with patch("workbench.cad_worker.supervisor.CONTAINER_SECONDS", 2):
             with self.assertRaisesRegex(ValueError, "exceeded 2 seconds"):

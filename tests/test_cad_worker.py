@@ -132,6 +132,31 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(command[-1], "inspect")
         self.assertEqual(command[-4], "sha256:" + "a" * 64)
 
+    def test_build_and_inspection_share_attempt_deadline(self):
+        with patch("shutil.which", return_value="/usr/bin/docker"):
+            server = Supervisor(Path("/tmp/cad.sock"), "sha256:" + "a" * 64)
+        calls = []
+        def fake_run(inputs, outputs, operation, **kwargs):
+            calls.append(operation)
+            if operation == "build":
+                (outputs / "model.FCStd").write_bytes(document())
+        with patch.object(server, "_run", side_effect=fake_run), \
+             patch("workbench.cad_worker.supervisor.CONTAINER_SECONDS", 2), \
+             patch("workbench.cad_worker.supervisor.time.monotonic",
+                   side_effect=[100, 100, 103]):
+            with self.assertRaisesRegex(ValueError, "attempt exceeded 2 seconds"):
+                server.execute({"operation": "build", "parent": None,
+                                "program": "pass", "checks": []})
+        self.assertEqual(calls, ["build"])
+
+    def test_malformed_diagnostic_is_generic(self):
+        with patch("shutil.which", return_value="/usr/bin/docker"):
+            server = Supervisor(Path("/tmp/cad.sock"), "sha256:" + "a" * 64)
+        fake = type("Result", (), {"returncode": 0, "stdout": b"[]"})()
+        with patch("subprocess.run", return_value=fake):
+            self.assertEqual(str(server._failure("fixed-container", "build")),
+                             "CAD build failed")
+
 
 if __name__ == "__main__":
     unittest.main()

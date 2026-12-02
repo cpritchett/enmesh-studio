@@ -6,7 +6,10 @@ container after the supervisor passively screens the saved FCStd archive.
 
 import json
 import math
+import os
+import re
 import sys
+import traceback
 sys.path.insert(0, "/opt/studio")
 
 import FreeCAD as App
@@ -127,7 +130,7 @@ def _build():
             program = stream.read()
         namespace = {"doc": doc, "App": App, "Part": Part, "Sketcher": Sketcher,
                      "math": math, "__builtins__": __builtins__}
-        exec(compile(program, "/job/program.py", "exec"), namespace)
+        exec(compile(program, "generated.py", "exec"), namespace)
         doc.recompute()
         _selected(doc)
         doc.saveAs("/job/model.FCStd")
@@ -135,10 +138,45 @@ def _build():
         App.closeDocument(doc.Name)
 
 
+def _error_evidence(error):
+    kind = type(error).__name__
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", kind):
+        kind = "CADException"
+    try:
+        payload = error.args[0] if error.args else None
+        message = (payload.get("sErrMsg") or payload.get("swhat") or str(error)) \
+            if isinstance(payload, dict) else str(error)
+    except BaseException:
+        message = "CAD operation raised an exception"
+    message = re.sub(r"(?<![A-Za-z0-9])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+",
+                     "<path>", message)
+    message = re.sub(r"[A-Za-z]:\\[^\s,;:]+", "<path>", message)
+    message = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "<secret>", message)
+    message = " ".join(message.split())[:400]
+    line = getattr(error, "lineno", None) if isinstance(error, SyntaxError) else None
+    for frame in traceback.walk_tb(error.__traceback__):
+        if frame[0].f_code.co_filename == "generated.py":
+            line = frame[1]
+    return {"type": kind, "message": message or "CAD operation failed",
+            "program_line": line if isinstance(line, int) and 1 <= line <= 10000 else None}
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["build"]:
-        _build()
-    elif sys.argv[1:] == ["inspect"]:
-        _inspect()
-    else:
-        raise SystemExit("Fixed build or inspect operation required")
+    try:
+        if sys.argv[1:] == ["build"]:
+            _build()
+        elif sys.argv[1:] == ["inspect"]:
+            _inspect()
+        else:
+            raise ValueError("Fixed build or inspect operation required")
+    except BaseException as error:
+        evidence = _error_evidence(error)
+        encoded = json.dumps(evidence, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        if len(encoded) <= 1024:
+            try:
+                fd = os.open("/job/error.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(encoded)
+            except OSError:
+                pass
+        raise SystemExit(1)

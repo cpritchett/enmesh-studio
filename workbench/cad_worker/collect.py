@@ -5,7 +5,8 @@ import stat
 import sys
 
 FILES = {".status": 4, "model.FCStd": 32 * 1024 * 1024,
-         "report.json": 1024 * 1024, "model.stl": 32 * 1024 * 1024}
+         "report.json": 1024 * 1024, "model.stl": 32 * 1024 * 1024,
+         "error.json": 1024}
 
 
 def ordinary(name, limit):

@@ -23,7 +23,6 @@ from . import MAX_DOCUMENT, MAX_PROGRAM, MAX_REPLY
 from .archive import screen_fcstd, UnsafeDocument
 
 MAX_REQUEST = 45 * 1024 * 1024
-MAX_LOG = 64 * 1024
 MAX_MESH = 32 * 1024 * 1024
 CONTAINER_SECONDS = 120
 
@@ -44,7 +43,39 @@ class Supervisor:
         self.image, self.docker = image, docker
         self.poisoned = False
 
-    def _run(self, inputs: Path, outputs: Path, operation: str) -> None:
+    def _failure(self, name: str, operation: str) -> ValueError:
+        # Only the fixed no-follow collector can read this optional artifact.
+        # Treat its content as untrusted data even though inside.py writes it.
+        try:
+            result = subprocess.run([self.docker, "exec", name, "/usr/bin/python3",
+                                     "/opt/studio/workbench/cad_worker/collect.py",
+                                     "error.json"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, timeout=10, check=False)
+            if result.returncode or len(result.stdout) > 1024:
+                return ValueError(f"CAD {operation} failed")
+            data = json.loads(result.stdout)
+            if not isinstance(data, dict):
+                return ValueError(f"CAD {operation} failed")
+            kind = data.get("type", "")
+            message = data.get("message", "")
+            line = data.get("program_line")
+            if not isinstance(kind, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", kind):
+                kind = "CADException"
+            if not isinstance(message, str):
+                message = "CAD operation failed"
+            message = " ".join(message.split())[:400]
+            message = re.sub(r"(?<![A-Za-z0-9])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+",
+                             "<path>", message)
+            message = re.sub(r"[A-Za-z]:\\[^\s,;:]+", "<path>", message)
+            message = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "<secret>", message)
+            location = f" (generated line {line})" if (operation == "build" and
+                isinstance(line, int) and not isinstance(line, bool) and 1 <= line <= 10000) else ""
+            return ValueError(f"CAD {operation} failed: {kind}{location}: {message}")
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+            return ValueError(f"CAD {operation} failed")
+
+    def _run(self, inputs: Path, outputs: Path, operation: str,
+             *, deadline: float | None = None) -> None:
         name = "enmesh-cad-" + uuid.uuid4().hex[:20]
         command = [self.docker, "run", "-d", "--name", name,
                    "--network=none", "--read-only", "--cap-drop=ALL",
@@ -67,7 +98,7 @@ class Supervisor:
                                     stderr=subprocess.DEVNULL, timeout=15, check=False)
             if result.returncode:
                 raise ValueError(f"CAD {operation} exited with code {result.returncode}")
-            deadline = time.monotonic() + CONTAINER_SECONDS
+            deadline = deadline if deadline is not None else time.monotonic() + CONTAINER_SECONDS
             status_data = None
             while time.monotonic() < deadline:
                 status = subprocess.run([self.docker, "exec", name, "/usr/bin/python3",
@@ -81,7 +112,7 @@ class Supervisor:
             else:
                 raise ValueError(f"CAD {operation} exceeded {CONTAINER_SECONDS} seconds")
             if status_data != b"0\n":
-                raise ValueError(f"CAD {operation} failed")
+                raise self._failure(name, operation)
             expected = {".status", "model.FCStd"} if operation == "build" else {
                 ".status", "report.json", "model.stl"}
             def inventory():
@@ -159,6 +190,7 @@ class Supervisor:
                                      not 0 < len(program.encode("utf-8")) <= MAX_PROGRAM):
             raise ValueError("CAD program limit exceeded")
         with tempfile.TemporaryDirectory(prefix="enmesh-cad-") as temp:
+            deadline = time.monotonic() + CONTAINER_SECONDS
             root = Path(temp)
             build_in, build_out = root / "build-in", root / "build-out"
             inspect_in, inspect_out = root / "inspect-in", root / "inspect-out"
@@ -174,7 +206,9 @@ class Supervisor:
                 if parent is not None:
                     (build_in / "parent.FCStd").write_bytes(parent)
                     os.chmod(build_in / "parent.FCStd", 0o444)
-                self._run(build_in, build_out, "build")
+                if time.monotonic() >= deadline:
+                    raise ValueError(f"CAD attempt exceeded {CONTAINER_SECONDS} seconds")
+                self._run(build_in, build_out, "build", deadline=deadline)
                 candidate = self._file(build_out / "model.FCStd", MAX_DOCUMENT)
                 screen_fcstd(candidate)
             else:
@@ -183,7 +217,9 @@ class Supervisor:
             (inspect_in / "checks.json").write_text(json.dumps(checks), encoding="utf-8")
             os.chmod(inspect_in / "model.FCStd", 0o444)
             os.chmod(inspect_in / "checks.json", 0o444)
-            self._run(inspect_in, inspect_out, "inspect")
+            if time.monotonic() >= deadline:
+                raise ValueError(f"CAD attempt exceeded {CONTAINER_SECONDS} seconds")
+            self._run(inspect_in, inspect_out, "inspect", deadline=deadline)
             report_bytes = self._file(inspect_out / "report.json", 1024 * 1024)
             report = json.loads(report_bytes)
             mesh = self._file(inspect_out / "model.stl", MAX_MESH)
