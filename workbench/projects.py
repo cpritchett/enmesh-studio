@@ -9,11 +9,26 @@ import re
 import shutil
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
 PROJECT_ID = re.compile(r"[0-9a-f]{32}\Z")
 MAX_MESSAGE_CHARS = 4000
+RUN_ID = PROJECT_ID
+RUN_STATES = frozenset(("queued", "working"))
+
+
+class ProjectBusyError(ValueError):
+    """A project already has a design attempt in progress."""
+
+
+class ProjectRequestConflictError(ValueError):
+    """The same idempotency key was used for different input."""
+
+
+class ProjectUnavailableError(ValueError):
+    """Native design cannot be admitted yet."""
 
 
 def _now() -> str:
@@ -38,15 +53,55 @@ def _save(path: Path, record: dict) -> None:
 
 
 class ProjectStore:
-    def __init__(self, data_dir: Path, freecad: str, *, advise_fn=None, build_fn=None):
+    def __init__(self, data_dir: Path, freecad: str, *, design_fn=None, worker=None):
         self.root = data_dir.expanduser().resolve() / "projects"
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
         self.freecad = freecad
-        self._advise_fn = advise_fn
-        self._build_fn = build_fn
+        self._design_fn = design_fn
+        self._worker = worker
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="design-run")
         self._locks: dict[str, threading.RLock] = {}
         self._locks_lock = threading.Lock()
+        self._recover_runs()
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=True, cancel_futures=True)
+
+    def _recover_runs(self) -> None:
+        for temporary in self.root.glob("*/revisions/.build-*"):
+            if temporary.is_dir() and not temporary.is_symlink():
+                shutil.rmtree(temporary, ignore_errors=True)
+        for path in self.root.glob("*/runs/*.json"):
+            try:
+                run = json.loads(path.read_text(encoding="utf-8"))
+                if run.get("state") in RUN_STATES:
+                    project = None
+                    try:
+                        project = json.loads((path.parent.parent / "project.json").read_text(encoding="utf-8"))
+                        committed = next((revision for revision in project.get("revisions", []) if revision.get("run_id") == run.get("id")), None)
+                    except (OSError, ValueError, TypeError):
+                        committed = None
+                    answered = next((entry for entry in project.get("messages", []) if entry.get("run_id") == run.get("id") and entry.get("role") == "assistant"), None) if isinstance(project, dict) else None
+                    if committed or answered:
+                        run.update(state="ready" if committed else run.get("result_state", "needs_input"),
+                                   phase="complete", revision_id=committed["id"] if committed else None,
+                                   message=answered["content"] if answered else run.get("message"), updated_at=_now())
+                    else:
+                        run.update(state="interrupted", phase="interrupted", updated_at=_now(),
+                                   message="The service stopped before this design finished. Submit a new request to retry.")
+                    _save(path, run)
+            except (OSError, ValueError, TypeError):
+                continue
+        for project_path in self.root.glob("*/project.json"):
+            try:
+                project = json.loads(project_path.read_text(encoding="utf-8"))
+                committed = {item["id"] for item in project.get("revisions", [])}
+                for revision_path in (project_path.parent / "revisions").iterdir():
+                    if PROJECT_ID.fullmatch(revision_path.name) and revision_path.name not in committed and revision_path.is_dir() and not revision_path.is_symlink():
+                        shutil.rmtree(revision_path)
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
 
     def _lock(self, identifier: str) -> threading.RLock:
         with self._locks_lock:
@@ -65,6 +120,7 @@ class ProjectStore:
         folder = self.root / identifier
         folder.mkdir(mode=0o700)
         (folder / "revisions").mkdir(mode=0o700)
+        (folder / "runs").mkdir(mode=0o700)
         record = {"id": identifier, "created_at": _now(), "updated_at": _now(), "messages": [], "revisions": []}
         _save(folder / "project.json", record)
         return record
@@ -114,69 +170,228 @@ class ProjectStore:
             raise ValueError("The saved model does not match its revision record")
         return content
 
-    def add_message(self, identifier: str, message: str, revision_id: str | None = None) -> dict:
+    def mesh_bytes(self, identifier: str, revision_id: str) -> bytes | None:
+        revision, _ = self.revision(identifier, revision_id)
+        expected = revision.get("mesh_sha256")
+        if expected is None:
+            return None  # Legacy revisions use the original FreeCAD export path.
+        mesh = self._folder(identifier) / "revisions" / revision_id / "model.stl"
+        if mesh.is_symlink() or not mesh.is_file():
+            raise ValueError("The saved mesh is missing")
+        content = mesh.read_bytes()
+        if not content or hashlib.sha256(content).hexdigest() != expected:
+            raise ValueError("The saved mesh does not match its revision record")
+        return content
+
+    def _run_path(self, identifier: str, run_id: str) -> Path:
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            raise ValueError("Invalid run ID")
+        return self._folder(identifier) / "runs" / f"{run_id}.json"
+
+    def run(self, identifier: str, run_id: str) -> dict:
+        with self._lock(identifier):
+            try:
+                path = self._run_path(identifier, run_id)
+                if path.is_symlink():
+                    raise FileNotFoundError("Run not found")
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise FileNotFoundError("Run not found") from exc
+
+    def latest_run(self, identifier: str) -> dict | None:
+        with self._lock(identifier):
+            paths = sorted((self._folder(identifier) / "runs").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for path in paths:
+                try:
+                    return self.run(identifier, path.stem)
+                except (ValueError, FileNotFoundError):
+                    continue
+            return None
+
+    def start_run(self, identifier: str, message: str, revision_id: str | None, request_id: str, *, wait: bool = False) -> dict:
         if not isinstance(message, str) or not message.strip() or len(message) > MAX_MESSAGE_CHARS or "\x00" in message:
             raise ValueError("Enter a message of at most 4000 characters")
+        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128 or not re.fullmatch(r"[A-Za-z0-9_.:-]+", request_id):
+            raise ValueError("Provide a stable request_id using letters, numbers, dot, dash, underscore or colon")
         if revision_id is not None and (not isinstance(revision_id, str) or not PROJECT_ID.fullmatch(revision_id)):
             raise ValueError("Invalid revision ID")
         folder = self._folder(identifier)
         with self._lock(identifier):
-            record = self.get(identifier)
-            if revision_id is None and record["revisions"]:
-                revision_id = record["revisions"][-1]["id"]
-            parent = next((r for r in record["revisions"] if r["id"] == revision_id), None)
+            project = self.get(identifier)
+            existing_runs = []
+            for path in (folder / "runs").glob("*.json"):
+                try:
+                    existing = self.run(identifier, path.stem)
+                except (FileNotFoundError, ValueError):
+                    continue
+                existing_runs.append(existing)
+                if existing.get("request_id") == request_id:
+                    if existing.get("message_input") != message.strip() or existing.get("requested_revision_id") != revision_id:
+                        raise ProjectRequestConflictError("request_id already belongs to a different request")
+                    return existing
+            # Reject unavailable execution before persisting a paid or retryable request.
+            if self._worker is None:
+                from .cad_worker import CadWorker, CadWorkerError
+                try:
+                    native_worker = CadWorker.from_env()
+                    if not native_worker.socket_path.is_socket():
+                        raise ProjectUnavailableError("Isolated CAD worker is unavailable")
+                except CadWorkerError as exc:
+                    raise ProjectUnavailableError(str(exc)) from exc
+            if self._design_fn is None:
+                from .adviser import configure_status
+                if not configure_status()["configured"]:
+                    raise ProjectUnavailableError("The assistant is not configured")
+            if any(existing.get("state") in RUN_STATES for existing in existing_runs):
+                raise ProjectBusyError("A design is already running in this project")
+            requested_parent = revision_id
+            if revision_id is None and project["revisions"]:
+                revision_id = project["revisions"][-1]["id"]
+            parent = next((r for r in project["revisions"] if r["id"] == revision_id), None)
             if revision_id is not None and parent is None:
                 raise ValueError("Revision does not belong to this project")
-            user_entry = {"role": "user", "content": message.strip()}
-            dialogue = [{"role": entry["role"], "content": entry["content"]} for entry in record["messages"]]
-            dialogue.append(user_entry)
-            if self._advise_fn is None:
-                from .adviser import advise
-                adviser = advise
+            run_id = uuid.uuid4().hex
+            newest = max(existing_runs, key=lambda item: item.get("created_at", ""), default=None)
+            previous = newest if newest and newest.get("state") == "needs_input" else None
+            run = {"id": run_id, "project_id": identifier, "request_id": request_id,
+                   "status_url": f"/api/projects/{identifier}/runs/{run_id}",
+                   "message_input": message.strip(), "requested_revision_id": requested_parent,
+                   "parent_revision_id": revision_id, "parent_source_sha256": parent["source_sha256"] if parent else None,
+                   "reply_to_run_id": previous["id"] if previous else None,
+                   "state": "queued", "phase": "queued", "attempt": 0, "message": "Preparing design",
+                   "revision_id": None, "created_at": _now(), "updated_at": _now()}
+            (folder / "runs").mkdir(exist_ok=True, mode=0o700)
+            _save(self._run_path(identifier, run_id), run)
+            future = self._executor.submit(self._process_run, identifier, run_id)
+        if wait:
+            future.result()
+            return self.run(identifier, run_id)
+        return run
+
+    def _process_run(self, identifier: str, run_id: str) -> None:
+        folder = self._folder(identifier)
+        path = self._run_path(identifier, run_id)
+        with self._lock(identifier):
+            run = self.run(identifier, run_id)
+            run.update(state="working", phase="planning", updated_at=_now())
+            _save(path, run)
+            project = self.get(identifier)
+            history = [{"role": e["role"], "content": e["content"]} for e in project["messages"]]
+            parent = next((r for r in project["revisions"] if r["id"] == run["parent_revision_id"]), None)
+        temp = folder / "revisions" / f".build-{run_id}"
+        try:
+            temp.mkdir(mode=0o700)
+            if parent is None:
+                parent_model = None
+                parent_context = None
             else:
-                adviser = self._advise_fn
-            # Provider errors leave this request unrecorded so it can be retried unchanged.
-            result = adviser(dialogue, parent)
-            if not isinstance(result, dict) or result.get("kind") not in ("question", "unsupported", "build"):
-                raise RuntimeError("The assistant returned an invalid response")
+                parent_model = folder / "revisions" / parent["id"] / "model.FCStd"
+                if hashlib.sha256(parent_model.read_bytes()).hexdigest() != run["parent_source_sha256"]:
+                    raise ValueError("The parent revision changed before the design started")
+                prior_program = parent_model.parent / "program.py"
+                program = prior_program.read_text(encoding="utf-8") if prior_program.is_file() and not prior_program.is_symlink() else None
+                if program and hashlib.sha256(program.encode()).hexdigest() != parent.get("program_sha256"):
+                    raise ValueError("The parent design program changed")
+                parent_context = ({"measurements": parent.get("measurements", {}),
+                                   "features": parent.get("features", []), "checks": parent.get("checks", []),
+                                   "source_sha256": parent["source_sha256"], "program": program}
+                                  if isinstance(parent.get("report"), dict) else None)
+            if self._design_fn is None:
+                from .adviser import run_design
+                design = run_design
+            else:
+                design = self._design_fn
+            if self._worker is None:
+                from .cad_worker import CadWorker
+                worker = CadWorker.from_env()
+            else:
+                worker = self._worker
+
+            def progress(event: dict) -> None:
+                with self._lock(identifier):
+                    current = self.run(identifier, run_id)
+                    if current["state"] not in RUN_STATES:
+                        return
+                    current.update(phase=event.get("phase", current["phase"]), attempt=event.get("attempt", current["attempt"]), updated_at=_now())
+                    if "elapsed_seconds" in event:
+                        current["elapsed_seconds"] = event["elapsed_seconds"]
+                    _save(path, current)
+
+            result = design(message=run["message_input"], history=history, parent_model=parent_model,
+                            parent_context=parent_context, output=temp, worker=worker, progress=progress)
+            if not isinstance(result, dict) or result.get("state") not in ("ready", "needs_input", "failed"):
+                raise RuntimeError("The assistant returned an invalid result")
             reply = result.get("message")
             if not isinstance(reply, str) or not reply.strip() or len(reply) > MAX_MESSAGE_CHARS:
-                raise RuntimeError("The assistant returned an invalid response")
-            record["messages"].append(user_entry)
-            if result["kind"] == "build":
-                params = result.get("params")
-                if not isinstance(params, dict):
-                    raise RuntimeError("The assistant returned invalid model parameters")
-                revision_id_new = uuid.uuid4().hex
-                revision_root = folder / "revisions"
-                temporary = revision_root / f".build-{revision_id_new}"
-                temporary.mkdir(mode=0o700)
-                try:
-                    if self._build_fn is None:
-                        from .design import build_revision
-                        builder = build_revision
-                    else:
-                        builder = self._build_fn
-                    measurements = builder(temporary, params, freecad=self.freecad)
-                    model = temporary / "model.FCStd"
-                    if not isinstance(measurements, dict) or not model.is_file() or model.is_symlink():
-                        raise ValueError("No valid FreeCAD model was created")
-                    if model.stat().st_size == 0 or model.stat().st_size > 32 * 1024 * 1024:
-                        raise ValueError("The FreeCAD model is empty or too large")
-                    digest = hashlib.sha256(model.read_bytes()).hexdigest()
-                    final = revision_root / revision_id_new
-                    os.replace(temporary, final)
-                    record["revisions"].append({"id": revision_id_new, "parent_id": revision_id,
-                                                "params": params, "measurements": measurements,
-                                                "source_sha256": digest, "created_at": _now()})
-                except (ValueError, OSError, RuntimeError) as exc:
-                    detail = str(exc).strip() if isinstance(exc, ValueError) else "The model builder failed"
-                    if detail.startswith("FreeCAD could not build"):
-                        detail = "FreeCAD could not build the design"
-                    reply = f"I could not build that revision: {detail[:240]}. Your previous model is still available."
-                finally:
-                    shutil.rmtree(temporary, ignore_errors=True)
-            record["messages"].append({"role": "assistant", "content": reply})
-            record["updated_at"] = _now()
-            _save(folder / "project.json", record)
-            return record
+                raise RuntimeError("The assistant returned an invalid message")
+            diagnostics = result.get("diagnostics", [])
+            if diagnostics:
+                _save(folder / "runs" / f".{run_id}.diagnostics", {"attempts": diagnostics})
+            revision = None
+            if result["state"] == "ready":
+                model, mesh = temp / "model.FCStd", temp / "model.stl"
+                if any(p.is_symlink() or not p.is_file() or p.stat().st_size == 0 for p in (model, mesh)):
+                    raise ValueError("The CAD worker did not produce a model and mesh")
+                if model.stat().st_size > 32 * 1024 * 1024 or mesh.stat().st_size > 64 * 1024 * 1024:
+                    raise ValueError("The generated model or mesh exceeds the size limit")
+                program = result.get("program")
+                if not isinstance(program, str) or hashlib.sha256(program.encode()).hexdigest() != result.get("program_sha256"):
+                    raise ValueError("The generated program did not match its digest")
+                (temp / "program.py").write_text(program, encoding="utf-8")
+                revision_id = uuid.uuid4().hex
+                report = result.get("report") or {}
+                if not isinstance(report, dict):
+                    raise ValueError("The CAD worker report is invalid")
+                preview = report.get("preview")
+                preview_digest = hashlib.sha256(json.dumps(preview, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest() if preview is not None else None
+                old_features = {item.get("name"): item for item in (parent or {}).get("features", []) if isinstance(item, dict)}
+                features = report.get("features", [])
+                if not isinstance(features, list):
+                    raise ValueError("The CAD worker feature list is invalid")
+                current_features = {item["name"]: item for item in features if isinstance(item, dict) and item.get("name")}
+                changed_features = {
+                    "Added": sorted(current_features.keys() - old_features.keys()),
+                    "Removed": sorted(old_features.keys() - current_features.keys()),
+                    "Changed": sorted(name for name in current_features.keys() & old_features.keys()
+                                      if current_features[name] != old_features[name]),
+                }
+                revision = {"id": revision_id, "parent_id": run["parent_revision_id"], "run_id": run_id,
+                            "parent_source_sha256": run["parent_source_sha256"],
+                            "source_sha256": hashlib.sha256(model.read_bytes()).hexdigest(),
+                            "mesh_sha256": hashlib.sha256(mesh.read_bytes()).hexdigest(),
+                            "program_sha256": result["program_sha256"], "report": report,
+                            "measurements": report.get("measurements", {}),
+                            "features": features, "preview": preview, "preview_sha256": preview_digest,
+                            "checks": report.get("checks", []), "changed_features": changed_features,
+                            "created_at": _now()}
+                os.replace(temp, folder / "revisions" / revision_id)
+            with self._lock(identifier):
+                run = self.run(identifier, run_id)
+                if "elapsed_seconds" in result:
+                    run["elapsed_seconds"] = result["elapsed_seconds"]
+                run.update(result_state=result["state"], message=reply, revision_id=revision["id"] if revision else None, updated_at=_now())
+                _save(path, run)
+                project = self.get(identifier)
+                project["messages"].extend(({"role": "user", "content": run["message_input"], "run_id": run_id},
+                                            {"role": "assistant", "content": reply, "run_id": run_id}))
+                if revision:
+                    project["revisions"].append(revision)
+                project["updated_at"] = _now()
+                _save(folder / "project.json", project)
+                run.update(state=result["state"], result_state=result["state"], phase="complete", message=reply,
+                           revision_id=revision["id"] if revision else None, updated_at=_now())
+                _save(path, run)
+        except Exception:
+            with self._lock(identifier):
+                run = self.run(identifier, run_id)
+                run.update(state="failed", phase="failed", message="The design could not be completed. Your previous revision is available.", updated_at=_now())
+                _save(path, run)
+        finally:
+            shutil.rmtree(temp, ignore_errors=True)
+
+    def add_message(self, identifier: str, message: str, revision_id: str | None = None) -> dict:
+        """Compatibility endpoint using the same native admission as async runs."""
+        final = self.start_run(identifier, message, revision_id, uuid.uuid4().hex, wait=True)
+        if final["state"] in ("failed", "interrupted"):
+            raise RuntimeError(final["message"])
+        return self.get(identifier)

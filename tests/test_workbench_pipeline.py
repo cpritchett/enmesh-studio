@@ -1,6 +1,7 @@
 """Focused checks for offline artifact identity and G-code evidence."""
 
 import json
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -59,6 +60,24 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue((self.job / "output.gcode").is_file())
         with self.assertRaisesRegex(PipelineError, "completed result"):
             self.run_pipeline()
+
+    def test_inspected_mesh_slices_without_reopening_generated_document(self):
+        mesh = self.job / "source.stl"
+        mesh.write_bytes(b"solid inspected\nendsolid inspected\n")
+        self.freecad.unlink()
+        digest = hashlib.sha256(mesh.read_bytes()).hexdigest()
+        result = run_job(self.job, self.source, self.profile, freecad=str(self.freecad), orca=str(self.orca),
+                         inspected_mesh=mesh, expected_mesh_sha256=digest)
+        self.assertEqual(result["mesh"]["sha256"], digest)
+        self.assertTrue((self.job / "output.gcode").is_file())
+
+    def test_inspected_mesh_digest_mismatch_blocks_slice(self):
+        mesh = self.job / "source.stl"
+        mesh.write_bytes(b"different mesh")
+        with self.assertRaisesRegex(PipelineError, "changed before slicing"):
+            run_job(self.job, self.source, self.profile, freecad=str(self.freecad), orca=str(self.orca),
+                    inspected_mesh=mesh, expected_mesh_sha256="0" * 64)
+        self.assertFalse((self.job / "output.gcode").exists())
 
     def test_ambiguous_slicer_output_does_not_publish_result(self):
         self.orca.write_text(
