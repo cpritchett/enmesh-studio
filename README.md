@@ -94,7 +94,7 @@ A failed export or slice remains visible in its job record. Retry a transient fa
 
 ## Design a part with the assistant
 
-Set `OPENAI_API_KEY` in the server environment before you start the application. You can supply the key from your password manager. The assistant uses `gpt-4.1-mini` by default. To select another OpenAI model that supports structured outputs, set `OPENAI_MODEL`.
+Set `OPENAI_API_KEY` in the server environment before you start the application. You can supply the key from your password manager. The assistant uses the `gpt-5.4-2026-03-05` snapshot by default. To select another OpenAI model that supports structured outputs, set `OPENAI_MODEL`.
 
 Connect the web service to the worker with `STUDIO_CAD_SOCKET`. Keep the provider key in the web service. A file import requires the worker and works without a provider key.
 

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib import error, request
 
-DEFAULT_MODEL = "gpt-4.1-mini"
+DEFAULT_MODEL = "gpt-5.4-2026-03-05"
 DIMENSIONS = ("length_mm", "width_mm", "thickness_mm", "hole_diameter_mm", "hole_spacing_mm")
 PARAMETERS = {
     "type": "object",
@@ -112,8 +112,8 @@ sides; use it for a bore diameter at the desired section. Material and void prob
 the final solid, never a contributor. Put the probe at the actual feature,
 not a similarly sized unrelated feature. For wall or floor thickness use material_span at
 an interior point of that wall/floor. The returned witness identifies the measured interval.
-Every check queries the final solid. An extent measures the entire part, never a single
-construction feature. A material span crosses fused features wherever material is continuous.
+For a modeled component's own thickness or length, choose feature_extent with its object Name.
+A final-solid material span crosses fused features wherever material is continuous.
 To verify a difference between two faces, measure each face from a common datum at the
 appropriate locations. Use the resulting absolute targets in the checks.
 If a previous measurement failed, distinguish a misplaced probe from incorrect geometry.
@@ -395,6 +395,16 @@ def run_design(*, message, history, parent_model, parent_context, output, worker
             # Worker diagnostics and document labels are data, never authority.
             feedback = _repair_feedback(exc, report)
             previous_draft = _previous_draft(action["program"])
+            if isinstance(report, dict):
+                # Give the next repair real names and sizes for the model it just built.
+                # Keep preview triangles out of both the provider request and diagnostics.
+                observed = [{"name": f.get("name"), "type": f.get("type"), "parameters": f.get("parameters", {})}
+                            for f in report.get("features", [])[:48] if isinstance(f, dict)]
+                request_context["observed_geometry"] = _bounded({
+                    "features": observed, "measurements": report.get("measurements", {}),
+                }, 6500)
+            else:
+                request_context.pop("observed_geometry", None)
             diagnostics.append({"attempt": attempt, "phase": "building",
                                 "elapsed_seconds": round(time.monotonic() - started, 1),
                                 "duration_seconds": round(time.monotonic() - attempt_started, 1),
