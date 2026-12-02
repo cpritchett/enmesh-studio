@@ -124,6 +124,24 @@ def inspect_gcode(path: Path) -> dict[str, Any]:
     }
 
 
+def export_stl(source: Path, stl: Path, freecad: str) -> None:
+    if not EXPORT_SCRIPT.is_file():
+        raise PipelineError("The FreeCAD export script is missing.")
+    env = os.environ.copy()
+    env["FCAD_INPUT"] = str(source)
+    env["STL_OUTPUT"] = str(stl)
+    freecad_program = Path(freecad)
+    if "FreeCAD.app" in freecad_program.parts:
+        app_index = freecad_program.parts.index("FreeCAD.app")
+        resources = Path(*freecad_program.parts[: app_index + 1]) / "Contents" / "Resources"
+        if (resources / "bin" / "python").is_file():
+            freecad_program = resources / "bin" / "python"
+            env["PYTHONPATH"] = str(resources / "lib") + os.pathsep + env.get("PYTHONPATH", "")
+    _run([str(freecad_program), str(EXPORT_SCRIPT)], env=env, timeout=180)
+    if not stl.is_file() or stl.stat().st_size == 0:
+        raise PipelineError("FreeCAD did not produce a nonempty mesh.")
+
+
 def run_job(
     job_dir: Path,
     source: Path,
@@ -159,28 +177,13 @@ def run_job(
             json.loads(setting.read_text(encoding="utf-8"))
         except (UnicodeError, ValueError) as error:
             raise PipelineError(f"The selected Orca profile is invalid JSON: {setting.name}") from error
-    if not EXPORT_SCRIPT.is_file():
-        raise PipelineError("The FreeCAD export script is missing.")
-
     source_before = _digest(source)
     with tempfile.TemporaryDirectory(prefix="slice-", dir=job_dir) as temporary:
         work = Path(temporary)
         stl = work / "model.stl"
         sliced = work / "orca"
         sliced.mkdir()
-        env = os.environ.copy()
-        env["FCAD_INPUT"] = str(source)
-        env["STL_OUTPUT"] = str(stl)
-        freecad_program = Path(freecad)
-        if "FreeCAD.app" in freecad_program.parts:
-            app_index = freecad_program.parts.index("FreeCAD.app")
-            resources = Path(*freecad_program.parts[: app_index + 1]) / "Contents" / "Resources"
-            if (resources / "bin" / "python").is_file():
-                freecad_program = resources / "bin" / "python"
-                env["PYTHONPATH"] = str(resources / "lib") + os.pathsep + env.get("PYTHONPATH", "")
-        _run([str(freecad_program), str(EXPORT_SCRIPT)], env=env, timeout=180)
-        if not stl.is_file() or stl.stat().st_size == 0:
-            raise PipelineError("FreeCAD did not produce a nonempty mesh.")
+        export_stl(source, stl, freecad)
         command = [
             orca,
             str(stl),

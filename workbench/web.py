@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +20,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .adviser import AdviserError, configure_status
 from .auth import FLOW_COOKIE, SESSION_COOKIE, SESSION_SECONDS, OIDCAuth, cookie_value, set_cookie
-from .pipeline import run_job
+from .manyfold import Manyfold, ManyfoldError
+from .pipeline import PipelineError, export_stl, run_job
 from .projects import ProjectStore
 
 APP_NAME = "Enmesh Studio"
@@ -262,6 +264,11 @@ class LocalServer(ThreadingHTTPServer):
         self.auth = OIDCAuth(issuer=os.environ[oidc_keys[0]], client_id=os.environ[oidc_keys[1]],
                              client_secret_file=os.environ[oidc_keys[2]], viewer_group=os.environ[oidc_keys[3]],
                              maker_group=os.environ[oidc_keys[4]], origin=public_origin) if all(configured) else None
+        manyfold_origin = os.environ.get("STUDIO_MANYFOLD_ORIGIN")
+        manyfold_token = os.environ.get("STUDIO_MANYFOLD_TOKEN_FILE")
+        if bool(manyfold_origin) != bool(manyfold_token):
+            raise ValueError("Manyfold needs both its origin and token file.")
+        self.manyfold = Manyfold(manyfold_origin, manyfold_token) if manyfold_origin and manyfold_token else None
         super().__init__(address, LocalHandler)
         self.store = store
         self.projects = ProjectStore(store.data_dir, store.freecad)
@@ -389,7 +396,10 @@ class LocalHandler(BaseHTTPRequestHandler):
             html = STATIC_HTML.read_text(encoding="utf-8").replace("__APP_NAME__", APP_NAME)
             self._response(200, html.encode(), "text/html; charset=utf-8")
         elif path == "/api/session":
-            self._json(200, {"role": self._role(), "oidc": self.server.auth is not None})
+            session = {"role": self._role(), "oidc": self.server.auth is not None}
+            if self.server.manyfold is not None:
+                session["manyfold"] = True
+            self._json(200, session)
         elif path == "/api/profiles":
             self._json(200, [{"id": p["id"], "name": p["name"]} for p in self.server.store.profiles.values()])
         elif path == "/api/jobs":
@@ -445,6 +455,33 @@ class LocalHandler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 self._error(404, "Job not found")
 
+    def _save_manyfold(self, project_id: str, revision_id: str) -> dict:
+        revision, source = self.server.projects.revision(project_id, revision_id)
+        receipt = source.with_name("manyfold.json")
+        with source.with_name("manyfold.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("This revision is already being saved.") from None
+            if receipt.exists():
+                previous = json.loads(receipt.read_text(encoding="utf-8"))
+                if previous.get("url"):
+                    return previous
+                raise ValueError("Manyfold may already have this revision. Check the library before retrying.")
+            content = self.server.projects.model_bytes(project_id, revision_id)
+            with tempfile.TemporaryDirectory(prefix="manyfold-") as temporary:
+                folder = Path(temporary)
+                document = folder / "model.FCStd"
+                mesh = folder / "model.stl"
+                document.write_bytes(content)
+                export_stl(document, mesh, self.server.store.freecad)
+                name = f"Enmesh model {revision['id'][:12]}"
+                url = self.server.manyfold.save(name, [document, mesh],
+                                                lambda: _write_json(receipt, {"pending": True}))
+            result = {"url": url}
+            _write_json(receipt, result)
+            return result
+
     def do_POST(self) -> None:
         self.connection.settimeout(20)
         if not self._allowed():
@@ -480,6 +517,23 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._error(502, str(exc))
             except Exception:
                 self._error(502, "The assistant is unavailable. Please retry this message.")
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/manyfold", path):
+            if self.server.manyfold is None:
+                self._error(404, "Manyfold is not configured")
+                return
+            parts = path.split("/")
+            try:
+                if self._json_body():
+                    raise ValueError("Save a revision with an empty JSON object")
+                self._json(200, self._save_manyfold(parts[3], parts[5]))
+            except FileNotFoundError:
+                self._error(404, "Revision not found")
+            except ValueError as exc:
+                self._error(409, str(exc))
+            except ManyfoldError as exc:
+                self._error(502, str(exc))
+            except PipelineError:
+                self._error(422, "FreeCAD could not export this revision for Manyfold.")
         elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/slice", path):
             parts = path.split("/")
             try:

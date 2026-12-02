@@ -79,6 +79,30 @@ class WebMilestoneTests(unittest.TestCase):
         self.assertEqual((self.root / "jobs" / job["id"] / "profile.json").is_file(), True)
         self.assertEqual(self.request("GET", "/api/jobs")[1][0]["id"], job["id"])
 
+    def test_manyfold_save_reuses_revision_receipt(self):
+        project_id, revision_id = "a" * 32, "b" * 32
+        source = self.root / "model.FCStd"
+        source.write_bytes(b"editable")
+        self.server.projects = Mock()
+        self.server.projects.revision.return_value = ({"id": revision_id}, source)
+        self.server.projects.model_bytes.return_value = b"editable"
+        url = "https://models.example.test/models/result"
+
+        def publish(name, files, mark_pending):
+            self.assertEqual([item.read_bytes() for item in files], [b"editable", b"mesh"])
+            mark_pending()
+            self.assertTrue(json.loads(source.with_name("manyfold.json").read_text())["pending"])
+            return url
+
+        self.server.manyfold = Mock()
+        self.server.manyfold.save.side_effect = publish
+        route = f"/api/projects/{project_id}/revisions/{revision_id}/manyfold"
+        with patch("workbench.web.export_stl", side_effect=lambda source, mesh, freecad: mesh.write_bytes(b"mesh")):
+            for _ in range(2):
+                self.assertEqual(self.request("POST", route, body=b"{}", headers={"Content-Type": "application/json"}),
+                                 (200, {"url": url}))
+        self.server.manyfold.save.assert_called_once()
+
     def test_failed_job_can_retry_with_original_profile(self):
         attempts = [RuntimeError("temporary failure"), {"status": "review_ready", "review": {}}]
         def fake_run(job_dir, source, profile, *, freecad, orca):

@@ -107,7 +107,7 @@
         <div class="cardbody">
           <div class="field"><label for="revision">Revision</label><select id="revision" disabled><option>No revision yet</option></select></div>
           <div id="geometry"><div class="preview-empty muted">A measured preview appears when the assistant creates a model.</div></div>
-          <div class="actions"><a id="downloadModel" class="primary hidden">Download FreeCAD model</a><button type="button" id="sliceRevision" class="secondary maker-only" disabled>Slice this revision</button></div>
+          <div class="actions"><a id="downloadModel" class="primary hidden">Download FreeCAD model</a><button type="button" id="sliceRevision" class="secondary maker-only" disabled>Slice this revision</button><button type="button" id="saveManyfold" class="secondary hidden" disabled>Save to Manyfold</button><a id="manyfoldModel" class="hidden" target="_blank" rel="noopener noreferrer">Open in Manyfold</a></div>
           <div id="revisionNotice" role="status" aria-live="polite"></div>
         </div>
       </section>
@@ -156,6 +156,9 @@
   const messageForm = document.getElementById('messageForm');
   const sendButton = document.getElementById('sendMessage');
   const sliceRevisionButton = document.getElementById('sliceRevision');
+  const saveManyfold = document.getElementById('saveManyfold');
+  const manyfoldModel = document.getElementById('manyfoldModel');
+  let manyfoldConfigured = false;
   const downloadModel = document.getElementById('downloadModel');
   const signOut = document.getElementById('signOut');
   let canMake = false;
@@ -301,6 +304,8 @@
     downloadModel.classList.toggle('hidden', !selectedRevision);
     if (selectedRevision) downloadModel.href = `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/model`;
     sliceRevisionButton.disabled = !canMake || !selectedRevision || !document.getElementById('profile').value;
+    saveManyfold.disabled = !canMake || !manyfoldConfigured || !selectedRevision;
+    manyfoldModel.classList.add('hidden');
     revisionNotice.textContent = '';
     projectsNode.querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.project === project.id));
   }
@@ -356,6 +361,28 @@
     } catch (error) { assistantNotice.textContent = error.message; }
     finally { sendButton.disabled = !canMake || !assistantConfigured; }
   };
+  saveManyfold.onclick = async () => {
+    if (!currentProject || !selectedRevision) return;
+    const projectId = currentProject.id;
+    const revisionId = selectedRevision.id;
+    const current = () => currentProject?.id === projectId && selectedRevision?.id === revisionId;
+    saveManyfold.disabled = true;
+    revisionNotice.textContent = 'Saving this revision to Manyfold…';
+    try {
+      const result = await request(`/api/projects/${projectId}/revisions/${revisionId}/manyfold`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
+      });
+      if (!current()) return;
+      manyfoldModel.href = result.url;
+      manyfoldModel.classList.remove('hidden');
+      revisionNotice.textContent = 'Saved to Manyfold. The model preview may take a moment.';
+    } catch (error) {
+      if (current()) revisionNotice.textContent = error.message;
+    } finally {
+      if (current()) saveManyfold.disabled = false;
+    }
+  };
+
   sliceRevisionButton.onclick = async () => {
     if (!currentProject || !selectedRevision) return;
     sliceRevisionButton.disabled = true;
@@ -496,6 +523,8 @@
     try {
       const session = await request('/api/session');
       canMake = session.role === 'maker';
+      manyfoldConfigured = session.manyfold === true;
+      saveManyfold.classList.toggle('hidden', !canMake || !manyfoldConfigured);
       document.getElementById('sessionRole').textContent = canMake ? 'Maker access' : 'Viewer access';
       document.querySelectorAll('.maker-only').forEach(node => node.classList.toggle('hidden', !canMake));
       document.body.classList.remove('access-pending');
