@@ -99,13 +99,13 @@
     <div class="design-grid">
       <section class="card" id="assistantCard" aria-labelledby="assistantHeading">
         <div class="cardhead"><h2 id="assistantHeading">Design assistant</h2><span class="muted" id="assistantState" role="status">Checking setup…</span></div>
-        <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Design conversation"><p class="muted">Describe a rectangular plate or an open cylindrical cup. You can import other single-solid FreeCAD models.</p></div>
+        <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Design conversation"><p class="muted">What do you want to make? Describe its use and the dimensions that matter.</p></div>
         <form id="messageForm" class="composer maker-only">
           <label for="message">Describe a part or a change</label>
-          <textarea id="message" required placeholder="Describe a rectangular plate or open cylindrical cup with dimensions"></textarea>
+          <textarea id="message" required placeholder="Describe the part, its size, and what it needs to fit"></textarea>
           <div class="actions"><button type="submit" class="primary" id="sendMessage">Send</button></div>
-          <p class="hint">Review measured geometry before slicing. The assistant can revise the selected design.</p>
-          <div id="assistantNotice" role="alert" aria-live="assertive"></div>
+          <p class="hint">Your provider receives this conversation and selected design details, which can include earlier modeling code. Your model files and printer profiles stay here.</p>
+          <div id="assistantNotice" role="status" aria-live="polite"></div>
         </form>
       </section>
         <section class="card hidden" id="importCard" aria-labelledby="prepareHeading">
@@ -175,6 +175,20 @@
   let activeSource = null;
   let sourceEpoch = 0;
   let importedFile = null;
+  let watchingRun = false;
+  function bookmark(project, revision) {
+    const url = new URL(window.location.href);
+    for (const [key, value] of [['design', project], ['rev', revision]]) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    window.history.replaceState(null, '', url);
+  }
+  function setWorking(working) {
+    watchingRun = working;
+    sendButton.disabled = working || !assistantConfigured || !canMake;
+    revisionSelect.disabled = working || !currentProject?.revisions?.length;
+  }
   const describeTab = document.getElementById('describeTab');
   const importTab = document.getElementById('importTab');
   const sourceName = document.getElementById('sourceName');
@@ -195,11 +209,13 @@
     sourceEpoch++;
     activeSource = null;
     currentProject = null;
+    setWorking(false);
+    bookmark(null, null);
     selectedRevision = null;
     selectedJob = null;
     importedFile = null;
     messagesNode.replaceChildren();
-    paragraph(messagesNode, 'Describe a rectangular plate or an open cylindrical cup. You can import other single-solid FreeCAD models.', 'muted');
+    paragraph(messagesNode, 'What do you want to make? Describe its use and the dimensions that matter.', 'muted');
     document.getElementById('message').value = '';
     revisionSelect.replaceChildren(new Option('No revision yet', ''));
     revisionSelect.disabled = true;
@@ -295,7 +311,7 @@
       const xs = projected.map(point => point[0]), ys = projected.map(point => point[1]);
       const minX = Math.min(...xs), minY = Math.min(...ys);
       const scale = Math.min(490 / Math.max(1, Math.max(...xs) - minX), 280 / Math.max(1, Math.max(...ys) - minY));
-      const svg = svgElement('svg', {class: 'preview', viewBox: '0 0 600 390', role: 'img', 'aria-label': 'Measured imported FreeCAD model'});
+      const svg = svgElement('svg', {class: 'preview', viewBox: '0 0 600 390', role: 'img', 'aria-label': 'Measured FreeCAD model'});
       const seen = new Set();
       for (const face of m.preview.faces) {
         if (!Array.isArray(face) || face.length !== 3) continue;
@@ -385,7 +401,7 @@
     assistantNotice.textContent = '';
     const messages = Array.isArray(project.messages) ? project.messages : [];
     messagesNode.replaceChildren();
-    if (!messages.length) paragraph(messagesNode, 'Describe a rectangular plate or an open cylindrical cup. You can import other single-solid FreeCAD models.', 'muted');
+    if (!messages.length) paragraph(messagesNode, 'What do you want to make? Describe its use and the dimensions that matter.', 'muted');
     for (const item of messages) {
       const bubble = document.createElement('div');
       bubble.className = 'message ' + (item.role === 'user' ? 'user' : 'assistant');
@@ -408,7 +424,27 @@
     revisionSelect.value = selectedRevision ? selectedRevision.id : '';
     activeSource = selectedRevision ? {kind: 'revision', project: project.id, revision: selectedRevision.id} : null;
     sourceName.textContent = selectedRevision ? (project.name || messages.find(item => item.role === 'user')?.content.slice(0, 80) || 'Untitled design') : 'Describe a part to create a model.';
-    preview(selectedRevision && selectedRevision.measurements);
+    bookmark(project.id, selectedRevision?.id);
+    preview(selectedRevision && {...selectedRevision.measurements, preview: selectedRevision.preview || selectedRevision.measurements?.preview});
+    if (selectedRevision?.features?.length) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Editable features';
+      details.append(summary);
+      for (const feature of selectedRevision.features) line(details, feature.label || feature.name, feature.type);
+      geometryNode.append(details);
+    }
+    for (const item of selectedRevision?.checks || []) {
+      if (item.passed && Number.isFinite(item.measured_mm)) {
+        line(geometryNode, item.name, formatMm(item.measured_mm) + ' (target ' + formatMm(item.target_mm) + ' ± ' + formatMm(item.tolerance_mm) + ')');
+      }
+    }
+    const changes = selectedRevision?.changed_features;
+    if (changes && !Array.isArray(changes)) {
+      for (const [label, names] of Object.entries(changes)) {
+        if (Array.isArray(names) && names.length) line(geometryNode, label, names.join(', '));
+      }
+    }
     downloadModel.classList.toggle('hidden', !selectedRevision);
     if (selectedRevision) downloadModel.href = `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/model`;
     sliceRevisionButton.disabled = !canMake || !activeSource || !document.getElementById('profile').value;
@@ -428,13 +464,23 @@
     }
     if (currentProject) projectsNode.querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.project === currentProject.id));
   }
-  async function loadProject(id) {
+  async function loadProject(id, revision = null) {
     clearActive();
     chooseMode('describe');
     if (window.matchMedia('(max-width: 620px)').matches) document.getElementById('designHistory').open = false;
     const epoch = sourceEpoch;
     const project = await request(`/api/projects/${encodeURIComponent(id)}`);
-    if (epoch === sourceEpoch) renderProject(project);
+    if (epoch !== sourceEpoch) return;
+    renderProject(project, revision);
+    setWorking(true);
+    try {
+      const latest = await request(`/api/projects/${encodeURIComponent(id)}/runs/latest`);
+      if (epoch !== sourceEpoch || !latest) return;
+      if (['queued', 'working'].includes(latest.state)) await followRun(id, latest, epoch);
+      else if (['failed', 'interrupted', 'needs_input'].includes(latest.state)) assistantNotice.textContent = latest.message;
+    } finally {
+      if (epoch === sourceEpoch) setWorking(false);
+    }
   }
   document.getElementById('newProject').onclick = async () => {
     assistantNotice.textContent = '';
@@ -460,38 +506,75 @@
       renderProject(currentProject, revisionSelect.value);
     }
   };
+  async function followRun(projectId, run, epoch) {
+    const path = '/api/projects/' + encodeURIComponent(projectId);
+    while (epoch === sourceEpoch) {
+      if (!['queued', 'working'].includes(run.state)) {
+        const project = await request(path);
+        if (epoch !== sourceEpoch) return;
+        renderProject(project, run.revision_id || selectedRevision?.id);
+        assistantNotice.textContent = run.state === 'ready' ? 'Revision ready for review.' : run.message;
+        await refreshProjects();
+        return;
+      }
+      const phase = {planning: 'Planning the model', repairing: 'Revising the build', building: 'Building and inspecting the model'};
+      assistantNotice.textContent = run.state === 'queued' ? 'Waiting to start…' :
+        (phase[run.phase] || 'Working on the model') + (run.attempt ? ' · attempt ' + run.attempt : '');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (epoch !== sourceEpoch) return;
+      try {
+        run = await request(path + '/runs/' + encodeURIComponent(run.id));
+      } catch (error) {
+        if (epoch !== sourceEpoch) return;
+        if (!(error instanceof TypeError)) throw error;
+        assistantNotice.textContent = 'Connection lost. Reconnecting to this turn…';
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+    }
+  }
   messageForm.onsubmit = async event => {
     event.preventDefault();
-    if (!assistantConfigured) { assistantNotice.textContent = 'Configure an API key to use the design assistant.'; return; }
+    if (watchingRun || !assistantConfigured || !canMake) return;
     const input = document.getElementById('message');
     const message = input.value.trim();
-    const epoch = sourceEpoch;
     if (!message) return;
-    sendButton.disabled = true;
-    assistantNotice.textContent = 'Working on the design…';
+    const epoch = sourceEpoch;
+    setWorking(true);
+    assistantNotice.textContent = 'Sending your request…';
     try {
       if (!currentProject) {
         const created = await request('/api/projects', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
         if (epoch !== sourceEpoch) return;
         currentProject = created;
-        await refreshProjects();
-        if (epoch !== sourceEpoch) return;
+        bookmark(created.id, null);
       }
-      const project = await request(`/api/projects/${encodeURIComponent(currentProject.id)}/messages`, {
+      const projectId = currentProject.id;
+      const parentId = selectedRevision?.id || null;
+      const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([projectId, parentId, message])));
+      const key = 'enmesh.turn.' + Array.from(new Uint8Array(fingerprint), n => n.toString(16).padStart(2, '0')).join('');
+      const requestId = sessionStorage.getItem(key) || crypto.randomUUID();
+      sessionStorage.setItem(key, requestId);
+      if (epoch !== sourceEpoch) return;
+      const run = await request('/api/projects/' + encodeURIComponent(projectId) + '/runs', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({message, revision_id: selectedRevision ? selectedRevision.id : null})
+        body: JSON.stringify({request_id: requestId, message, revision_id: parentId})
       });
-      if (epoch === sourceEpoch) {
-        if (input.value.trim() === message) input.value = '';
-        selectedJob = null;
-        clearTimeout(refreshTimer);
-        document.getElementById('reviewCard').classList.add('hidden');
-        document.getElementById('evidenceCard').classList.add('hidden');
-        renderProject(project);
-      }
+      sessionStorage.removeItem(key);
+      if (epoch !== sourceEpoch) return;
+      if (input.value.trim() === message) input.value = '';
+      const bubble = paragraph(messagesNode, message, 'message user');
+      bubble.scrollIntoView({block: 'nearest'});
+      selectedJob = null;
+      clearTimeout(refreshTimer);
+      document.getElementById('reviewCard').classList.add('hidden');
+      document.getElementById('evidenceCard').classList.add('hidden');
       await refreshProjects();
-    } catch (error) { assistantNotice.textContent = error.message; }
-    finally { sendButton.disabled = !canMake || !assistantConfigured; }
+      await followRun(projectId, run, epoch);
+    } catch (error) {
+      if (epoch === sourceEpoch) assistantNotice.textContent = error.message;
+    } finally {
+      if (epoch === sourceEpoch) setWorking(false);
+    }
   };
   sliceRevisionButton.onclick = async () => {
     if (!activeSource || !document.getElementById('profile').value) return;
@@ -557,6 +640,8 @@
       line(evidenceNode, 'G-code size', artifact.size == null ? null : artifact.size + ' bytes');
       const input = review.source || {};
       line(evidenceNode, 'Source SHA-256', input.sha256);
+      if (job.source_revision) line(evidenceNode, 'Revision', job.source_revision.revision_id);
+      if (review.mesh) line(evidenceNode, 'Mesh SHA-256', review.mesh.sha256);
       const temperatures = details.temperatures || {};
       if (Array.isArray(temperatures)) temperatures.forEach(item => line(evidenceNode, item.command + ' · line ' + item.line, item.celsius + ' °C'));
       if (tools.length) {
@@ -692,9 +777,12 @@
     try {
       const assistant = await request('/api/assistant');
       assistantConfigured = Boolean(assistant.configured);
-      document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : 'API key needed';
+      document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : (assistant.message || 'Assistant setup required');
       sendButton.disabled = !canMake || !assistantConfigured;
+      const initialEpoch = sourceEpoch;
       await refreshProjects();
+      const saved = new URLSearchParams(window.location.search);
+      if (saved.has('design') && initialEpoch === sourceEpoch) await loadProject(saved.get('design'), saved.get('rev'));
     } catch (error) {
       document.getElementById('assistantState').textContent = 'Unavailable';
       sendButton.disabled = true;

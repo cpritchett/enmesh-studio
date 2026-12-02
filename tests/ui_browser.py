@@ -25,13 +25,30 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True)
     failures = []
     page.on('pageerror', lambda error: failures.append(str(error)))
+    runs = {}
+    calls = []
+    new_rev = {'id': 'three', 'measurements': {'width_mm': 15, 'depth_mm': 10, 'height_mm': 5},
+               'preview': {'points': [[0,0,0],[15,0,0],[0,10,0]], 'faces': [[0,1,2]]},
+               'checks': [{'name': 'Foot length', 'passed': True, 'target_mm': 15,
+                           'measured_mm': 15, 'tolerance_mm': 0.1}],
+               'features': [{'label': 'Foot', 'type': 'Part::Box'}]}
     def respond(route):
         path = route.request.url.split('/api/', 1)[-1]
         data = {'session': {'role': 'maker', 'oidc': True}, 'profiles': [{'id': 'sample', 'name': 'Sample profile'}],
                 'assistant': {'configured': True}, 'projects': [{'id': key, 'name': key} for key in projects],
                 'jobs': [{'id': 'old-job', 'source_name': 'Previous job', 'status': 'ready',
                           'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z', 'review': {}}]}
-        answer = projects[path.split('/')[-1]] if path.startswith('projects/') else data.get(path)
+        parts = path.split('/')
+        answer = projects.get(parts[1]) if len(parts) == 2 and parts[0] == 'projects' else data.get(path)
+        if len(parts) >= 3 and parts[2] == 'runs':
+            pid = parts[1]
+            if len(parts) == 3:
+                calls.append(route.request.post_data_json)
+                runs[pid] = {'id': 'run1', 'state': 'working', 'phase': 'building', 'attempt': 1}
+                route.fulfill(status=202, json=runs[pid])
+            else:
+                route.fulfill(body=json.dumps(runs.get(pid)), content_type='application/json')
+            return
         if path == 'models/preview':
             answer = {'source_sha256': 'a' * 64, 'measurements': {'width_mm': 36, 'depth_mm': 36, 'height_mm': 24},
                       'preview': {'points': [[0,0,0],[36,0,0],[0,36,0],[0,0,24]], 'faces': [[0,1,2],[0,1,3]]}}
@@ -68,6 +85,35 @@ with sync_playwright() as playwright:
     page.get_by_text('Import · cup.FCStd').wait_for()
     assert page.locator('#geometry svg').count() == 1
     assert page.locator('#sliceRevision').is_enabled()
+    page.locator('#designHistory summary').click()
+    page.locator('#projects button[data-project="plate"]').click()
+    page.locator('#message').fill('Add an angled foot')
+    page.locator('#sendMessage').click()
+    page.get_by_text('Building and inspecting the model', exact=False).wait_for()
+    assert calls[0]['revision_id'] == 'one' and calls[0]['request_id']
+    page.reload()
+    page.get_by_text('Building and inspecting the model', exact=False).wait_for()
+    assert page.locator('#sendMessage').is_disabled()
+    runs['plate'] = {'id': 'run1', 'state': 'ready', 'revision_id': 'three', 'message': 'Foot ready'}
+    projects['plate']['revisions'].append(new_rev)
+    page.get_by_text('Revision ready for review.').wait_for()
+    page.get_by_text('Foot length', exact=True).wait_for()
+    assert page.locator('#geometry svg line').count() == 3
+    assert page.locator('#revision').input_value() == 'three'
+    page.locator('#message').fill('Revise this foot')
+    page.locator('#sendMessage').click()
+    page.get_by_text('Building and inspecting the model', exact=False).wait_for()
+    runs['plate'] = {'id': 'run1', 'state': 'failed', 'message': 'Cannot measure this edit.'}
+    page.get_by_text('Cannot measure this edit.').wait_for()
+    assert page.locator('#revision').input_value() == 'three'
+    page.locator('#message').fill('Try a separate change')
+    page.locator('#sendMessage').click()
+    page.get_by_text('Building and inspecting the model', exact=False).wait_for()
+    page.locator('#importTab').click()
+    runs['plate'] = {'id': 'run1', 'state': 'ready', 'revision_id': 'three'}
+    page.wait_for_timeout(1150)
+    assert page.locator('#geometry svg').count() == 0
+    assert page.locator('#sliceRevision').is_disabled()
     assert not failures, failures
     browser.close()
 server.shutdown()
