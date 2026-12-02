@@ -436,7 +436,8 @@
     }
     for (const item of selectedRevision?.checks || []) {
       if (item.passed && Number.isFinite(item.measured_mm)) {
-        line(geometryNode, item.name, formatMm(item.measured_mm) + ' (target ' + formatMm(item.target_mm) + ' ± ' + formatMm(item.tolerance_mm) + ')');
+        const label = item.scope === 'contributing_feature' ? item.name + ' · ' + item.feature_name : item.name;
+        line(geometryNode, label, formatMm(item.measured_mm) + ' (target ' + formatMm(item.target_mm) + ' ± ' + formatMm(item.tolerance_mm) + ')');
       }
     }
     const changes = selectedRevision?.changed_features;

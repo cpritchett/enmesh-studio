@@ -111,7 +111,9 @@ def _inspect():
         report = {"measurements": measurements, "preview": _preview(shape),
                   "final_feature": selected.Name,
                   "final_tip": getattr(getattr(selected, "Tip", None), "Name", selected.Name),
-                  "features": _features(doc), "checks": check_dimensions(shape, measurements, checks),
+                  "features": _features(doc),
+                  "checks": check_dimensions(shape, measurements, checks, doc=doc,
+                                             final_tip=getattr(getattr(selected, "Tip", None), "Name", selected.Name)),
                   "runtime": {"freecad_version": ".".join(map(str, App.Version()[:3]))}}
         with open("/job/report.json", "w", encoding="utf-8") as stream:
             json.dump(report, stream, allow_nan=False)

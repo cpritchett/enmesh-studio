@@ -44,7 +44,7 @@ For a rollback rehearsal, use a separate copy of the data directory. Restore the
 
 The supervisor accepts one connection at a time. Each container runs as user 65534 with two CPUs, 2 GiB of memory, and a limit of 64 processes. Docker drops all Linux capabilities and disables networking. The image uses a read-only root filesystem. The input directory is read-only. The output filesystem permits 64 MiB and 128 entries. The supervisor collects only fixed filenames and verifies removal of the container.
 
-The supervisor inspects the document archive before FreeCAD opens it. The inspector accepts a limited set of native object types, properties, and internal references. During inspection, a Python audit hook rejects dynamic imports, compilation, execution, and other listed events. Documents containing unsupported elements can fail inspection. The first release measures one solid, its three extents, and material or void intervals along a specified axis.
+The supervisor inspects the document archive before FreeCAD opens it. The inspector accepts a limited set of native object types, properties, and internal references. During inspection, a Python audit hook rejects dynamic imports, compilation, execution, and other listed events. Documents containing unsupported elements can fail inspection. The inspector measures the final solid and sections through its material or voids. A feature measurement identifies the contributing object by name.
 
 Run the worker tests from the checkout against the exact image that you plan to use.
 

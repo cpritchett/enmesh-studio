@@ -66,13 +66,14 @@ NATIVE_SCHEMA = {
             "type": "object", "additionalProperties": False,
             "properties": {
                 "name": {"type": "string"},
-                "kind": {"type": "string", "enum": ["extent", "material_span", "void_span"]},
+                "kind": {"type": "string", "enum": ["extent", "feature_extent", "material_span", "void_span"]},
                 "axis": {"type": "string", "enum": ["x", "y", "z", "width", "depth", "height"]},
+                "feature_name": {"type": "string"},
                 "origin_mm": {"type": "array", "items": {"type": "number"}},
                 "anchor_mm": {"type": "number"},
                 "target_mm": {"type": "number"}, "tolerance_mm": {"type": "number"},
             },
-            "required": ["name", "kind", "axis", "origin_mm", "anchor_mm", "target_mm", "tolerance_mm"],
+            "required": ["name", "kind", "axis", "feature_name", "origin_mm", "anchor_mm", "target_mm", "tolerance_mm"],
         }},
     },
     "required": ["kind", "message", "program", "checks"],
@@ -97,12 +98,18 @@ Part::Feature or PartDesign::Feature with a copied Shape is a frozen solid and w
 rejected even if the STL looks right. Retain useful parent features
 when revising; the worker recomputes and saves the document. Do not open files, run commands,
 use a network, inspect secrets, or save the document. Use millimeters. Return checks for
-stated dimensions that the worker can independently measure: name, kind, axis, origin_mm,
-anchor_mm, target_mm, and a numeric CAD tolerance_mm. Kind `extent` measures the whole
-bounding-box axis; use [0,0,0] and 0 for its unused origin and anchor. Kind `material_span`
+stated dimensions that the worker can independently measure: name, kind, axis, feature_name,
+origin_mm, anchor_mm, target_mm, and a numeric CAD tolerance_mm. Kind `extent` measures the
+whole final solid's bounding-box axis. Kind `feature_extent` measures the saved BREP bounds
+of the named contributing native feature; use its internal FreeCAD object Name in
+feature_name, and only for a feature upstream of the final printable tip. This is for a
+component's own dimensions when the final union or cut has larger bounds. Use an empty
+feature_name for all other kinds. For both extent kinds use [0,0,0] and 0 for unused origin
+and anchor. Kind `material_span`
 measures the solid interval containing anchor_mm on the axis line through origin_mm.
 Kind `void_span` measures a bounded empty interval containing anchor_mm, with solid on both
-sides; use it for a bore diameter at the desired section. Put the probe at the actual feature,
+sides; use it for a bore diameter at the desired section. Material and void probes measure
+the final solid, never a contributor. Put the probe at the actual feature,
 not a similarly sized unrelated feature. For wall or floor thickness use material_span at
 an interior point of that wall/floor. The returned witness identifies the measured interval.
 Every check queries the final solid. An extent measures the entire part, never a single
@@ -175,11 +182,14 @@ def _validate_native_action(action):
     if not program.strip() or len(program) > 32000:
         raise AdviserError("OpenAI did not return a complete native design action.")
     for check in checks:
-        if (not isinstance(check, dict) or set(check) != {"name", "kind", "axis", "origin_mm", "anchor_mm", "target_mm", "tolerance_mm"}
+        if (not isinstance(check, dict) or set(check) != {"name", "kind", "axis", "feature_name", "origin_mm", "anchor_mm", "target_mm", "tolerance_mm"}
                 or not isinstance(check["name"], str) or not check["name"].strip()
                 or len(check["name"]) > 120
-                or check["kind"] not in ("extent", "material_span", "void_span")
+                or check["kind"] not in ("extent", "feature_extent", "material_span", "void_span")
                 or check["axis"] not in ("x", "y", "z", "width", "depth", "height")
+                or not isinstance(check["feature_name"], str)
+                or (check["kind"] == "feature_extent" and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,99}", check["feature_name"]))
+                or (check["kind"] != "feature_extent" and check["feature_name"] != "")
                 or not isinstance(check["origin_mm"], list) or len(check["origin_mm"]) != 3
                 or any(isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n)
                        for n in check["origin_mm"])
@@ -242,7 +252,7 @@ def _repair_feedback(error, report):
         for item in report.get("checks", [])[:12] if isinstance(report.get("checks"), list) else []:
             if isinstance(item, dict) and item.get("passed") is not True:
                 failed.append({key: _bounded(item.get(key), 240) for key in
-                               ("name", "kind", "axis", "target_mm", "measured_mm", "tolerance_mm", "reason", "witness")
+                               ("name", "kind", "axis", "feature_name", "scope", "target_mm", "measured_mm", "tolerance_mm", "reason", "witness")
                                if key in item})
     feedback = {"category": _failure_category(error, report), "error": str(error)[:500],
                 "failed_checks": failed,

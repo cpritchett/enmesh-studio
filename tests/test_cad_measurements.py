@@ -23,6 +23,7 @@ class GeometricMeasurementTests(unittest.TestCase):
             source = Path(folder) / "fixture.py"
             model = Path(folder) / "fixture.FCStd"
             bore_model = Path(folder) / "bore.FCStd"
+            union_model = Path(folder) / "union.FCStd"
             source.write_text("""
 import json
 import FreeCAD as App
@@ -67,18 +68,52 @@ bore_checks = check_dimensions(bore_shape, {}, [
     check('unrelated face', 'void_span', 'x', [10, 2, 2.5], 10, 6),
 ])
 App.closeDocument(reopened_bore.Name)
-print(json.dumps(cup_checks + bore_checks))
+union_doc = App.newDocument('UnionFixture')
+plate = union_doc.addObject('Part::Box', 'Plate')
+plate.Length, plate.Width, plate.Height = 20, 20, 2
+riser = union_doc.addObject('Part::Box', 'Riser')
+riser.Length, riser.Width, riser.Height = 4, 4, 6
+riser.Placement.Base = v(8, 8, 2)
+union = union_doc.addObject('Part::Fuse', 'Union')
+union.Base, union.Tool = plate, riser
+decoy = union_doc.addObject('Part::Box', 'Decoy')
+decoy.Length, decoy.Width, decoy.Height = 20, 20, 2
+decoy.Placement.Base = v(30, 0, 0)
+union_doc.recompute()
+union_doc.saveAs(__UNION_PATH__)
+App.closeDocument(union_doc.Name)
+reopened_union = App.openDocument(__UNION_PATH__)
+union_shape = reopened_union.getObject('Union').Shape
+def extent(name, kind, feature, target):
+    return dict(name=name, kind=kind, axis='z', feature_name=feature,
+                origin_mm=[0, 0, 0], anchor_mm=0, target_mm=target, tolerance_mm=0.05)
+union_checks = check_dimensions(union_shape, {}, [
+    extent('whole height', 'extent', '', 8),
+    extent('plate thickness', 'feature_extent', 'Plate', 2),
+    extent('riser height', 'feature_extent', 'Riser', 6),
+    extent('unrelated object', 'feature_extent', 'Decoy', 2),
+    extent('invalid name', 'feature_extent', 'NoSuchFeature', 2),
+], doc=reopened_union, final_tip='Union')
+App.closeDocument(reopened_union.Name)
+print(json.dumps(cup_checks + bore_checks + union_checks))
 """.replace("__MODEL_PATH__", repr(str(model)))
-               .replace("__BORE_PATH__", repr(str(bore_model))), encoding="utf-8")
+               .replace("__BORE_PATH__", repr(str(bore_model)))
+               .replace("__UNION_PATH__", repr(str(union_model))), encoding="utf-8")
             env = {**os.environ, "PYTHONPATH": os.pathsep.join((str(library), str(ROOT)))}
             result = subprocess.run([str(python), str(source)], env=env, text=True,
                                     capture_output=True, check=True, timeout=30)
             checks = json.loads(result.stdout.strip().splitlines()[-1])
-            self.assertEqual([item["passed"] for item in checks], [True, True, True, True, False, True, False])
+            self.assertEqual([item["passed"] for item in checks],
+                             [True, True, True, True, False, True, False, True, True, True, False, False])
             self.assertEqual(checks[1]["witness"]["from_mm"], 0)
             self.assertEqual(checks[3]["witness"]["material_intervals_mm"], [[0, 2], [18, 20]])
             self.assertIn("bounded void", checks[4]["reason"])
             self.assertEqual(checks[5]["measured_mm"], 6)
+            self.assertEqual(checks[8]["scope"], "contributing_feature")
+            self.assertEqual(checks[8]["witness"]["object_name"], "Plate")
+            self.assertEqual(checks[8]["measured_mm"], 2)
+            self.assertEqual(checks[7]["scope"], "final_solid")
+            self.assertIn("does not contribute", checks[10]["reason"])
 
 
 if __name__ == "__main__":

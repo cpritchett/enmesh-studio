@@ -47,6 +47,7 @@ class NativeAdviserTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.output = Path(self.temp.name)
         self.check = {"name": "overall width", "kind": "extent", "axis": "x",
+                      "feature_name": "",
                       "origin_mm": [0, 0, 0], "anchor_mm": 0,
                       "target_mm": 20, "tolerance_mm": 0.1}
 
@@ -136,6 +137,15 @@ class NativeAdviserTests(unittest.TestCase):
     def test_malformed_measurement_request_is_rejected_before_worker(self, decide):
         decide.return_value = {"kind": "edit", "message": "Trying", "program": "doc.recompute()",
                                "checks": [{**self.check, "tolerance_mm": -1}]}
+        worker = FakeWorker()
+        with self.assertRaisesRegex(AdviserError, "complete native design action"):
+            self.run_it(worker)
+        self.assertEqual(worker.calls, [])
+
+    @patch("workbench.adviser._native_decision")
+    def test_feature_extent_requires_native_internal_name(self, decide):
+        decide.return_value = {"kind": "edit", "message": "Trying", "program": "doc.recompute()",
+                               "checks": [{**self.check, "kind": "feature_extent", "feature_name": "component label with spaces"}]}
         worker = FakeWorker()
         with self.assertRaisesRegex(AdviserError, "complete native design action"):
             self.run_it(worker)
