@@ -54,6 +54,10 @@ class AdviserError(RuntimeError):
     """An assistant request failed before a revision was created."""
 
 
+class PlanFormatError(AdviserError):
+    """The provider must generate a new, complete plan before CAD can start."""
+
+
 # This schema describes an action, not a catalog of supported parts. The worker
 # is the only component that may execute the returned program.
 NATIVE_SCHEMA = {
@@ -69,7 +73,7 @@ NATIVE_SCHEMA = {
                 "kind": {"type": "string", "enum": ["extent", "feature_extent", "material_span", "void_span"]},
                 "axis": {"type": "string", "enum": ["x", "y", "z", "width", "depth", "height"]},
                 "feature_name": {"type": "string"},
-                "origin_mm": {"type": "array", "items": {"type": "number"}},
+                "origin_mm": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
                 "anchor_mm": {"type": "number"},
                 "target_mm": {"type": "number"}, "tolerance_mm": {"type": "number"},
             },
@@ -93,12 +97,21 @@ Add or edit native named, dimensioned FreeCAD objects in `doc`. Use sketches wit
 constraints and PartDesign features, or compose dimensioned native Part primitives
 (for example Part::Box and Part::Cylinder) with linked Part::Cut, Part::Fuse, or
 Part::Common objects when that is clearer. Set native Length, Width, Height, or Radius
-properties and link operands through Base/Tool instead of copying computed Shape. A generic
+properties. For rounded parts, Part::Sphere and Part::Ellipsoid are editable primitives.
+For connected rounded forms, call rounded_link(name, start_xyz, end_xyz, radius_mm).
+This creates a native ellipsoid between two joint centers and extends the tips by the radius
+so links with a shared endpoint overlap. Reuse identical joint coordinates for adjoining
+links and include all links in one Part::MultiFuse via its Shapes list. Keep the tree compact.
+For a revision, edit existing native features. Let the worker perform the final solid checks. For envelopes, use Shape.optimalBoundingBox(False, False) after recompute. Link operands through Base/Tool instead of copying computed Shape. A generic
 Part::Feature or PartDesign::Feature with a copied Shape is a frozen solid and will be
 rejected even if the STL looks right. Retain useful parent features
 when revising; the worker recomputes and saves the document. Do not open files, run commands,
-use a network, inspect secrets, or save the document. Use millimeters. Return checks for
-stated dimensions that the worker can independently measure: name, kind, axis, feature_name,
+use a network, inspect secrets, or save the document. Use millimeters. Return checks for the maker's requested numerical tolerances, fit targets, and dimensions.
+When size, fit, and finish are delegated and there is no numerical requirement, use
+an empty checks list. The inspector still verifies one editable printable solid and
+measures its envelope and volume. Never turn an estimate you chose into a requirement.
+For qualitative revisions preserve the requested features and explain what you changed.
+For each requested numerical check return: name, kind, axis, feature_name,
 origin_mm, anchor_mm, target_mm, and a numeric CAD tolerance_mm. Kind `extent` measures the
 whole final solid's bounding-box axis. Kind `feature_extent` measures the saved BREP bounds
 of the named contributing native feature; use its internal FreeCAD object Name in
@@ -136,7 +149,7 @@ def _bounded(value, limit=16000):
     return json.loads(data)
 
 
-def _native_decision(context, max_output_tokens=4500, timeout_seconds=45):
+def _native_decision(context, max_output_tokens=4500, timeout_seconds=120):
     status = configure_status()
     if not status["configured"]:
         raise AdviserError("Set OPENAI_API_KEY on the server to use the assistant.")
@@ -153,8 +166,13 @@ def _native_decision(context, max_output_tokens=4500, timeout_seconds=45):
     try:
         with request.urlopen(req, timeout=timeout_seconds) as response:
             data = json.load(response)
-        if data["status"] != "completed":
+        if not isinstance(data, dict):
             raise ValueError
+        details = data.get("incomplete_details")
+        if data.get("status") == "incomplete" and isinstance(details, dict) and details.get("reason") == "max_output_tokens":
+            raise PlanFormatError("The CAD plan reached the response length limit.")
+        if data.get("status") != "completed":
+            raise AdviserError("OpenAI did not complete the planning request.")
         content = next(block["text"] for item in data["output"] if item["type"] == "message"
                        for block in item["content"] if block["type"] == "output_text")
         return json.loads(content)
@@ -163,24 +181,28 @@ def _native_decision(context, max_output_tokens=4500, timeout_seconds=45):
         if exc.code == 429:
             raise AdviserError("OpenAI rejected the request (429). Check the project quota and rate limit.") from None
         raise AdviserError(f"OpenAI rejected the request (HTTP {exc.code}).") from None
-    except (OSError, ValueError, KeyError, StopIteration, TypeError):
-        raise AdviserError("OpenAI did not return a complete native design action.") from None
+    except TimeoutError:
+        raise AdviserError("The CAD planner timed out while waiting for OpenAI.") from None
+    except OSError:
+        raise AdviserError("The CAD planner could not reach OpenAI.") from None
+    except (ValueError, KeyError, StopIteration, TypeError):
+        raise PlanFormatError("OpenAI did not return a valid CAD plan.") from None
 
 
 def _validate_native_action(action):
     if not isinstance(action, dict) or set(action) != {"kind", "message", "program", "checks"}:
-        raise AdviserError("OpenAI did not return a complete native design action.")
+        raise PlanFormatError("OpenAI did not return a valid CAD plan.")
     kind, message, program, checks = (action[key] for key in ("kind", "message", "program", "checks"))
     if kind not in ("question", "edit") or not isinstance(message, str) or not message.strip() or len(message) > 2000:
-        raise AdviserError("OpenAI did not return a complete native design action.")
+        raise PlanFormatError("OpenAI did not return a valid CAD plan.")
     if not isinstance(program, str) or not isinstance(checks, list) or len(checks) > 12:
-        raise AdviserError("OpenAI did not return a complete native design action.")
+        raise PlanFormatError("OpenAI did not return a valid CAD plan.")
     if kind == "question":
         if program or checks:
-            raise AdviserError("OpenAI did not return a complete native design action.")
+            raise PlanFormatError("OpenAI did not return a valid CAD plan.")
         return action
     if not program.strip() or len(program) > 32000:
-        raise AdviserError("OpenAI did not return a complete native design action.")
+        raise PlanFormatError("OpenAI did not return a valid CAD plan.")
     for check in checks:
         if (not isinstance(check, dict) or set(check) != {"name", "kind", "axis", "feature_name", "origin_mm", "anchor_mm", "target_mm", "tolerance_mm"}
                 or not isinstance(check["name"], str) or not check["name"].strip()
@@ -196,7 +218,7 @@ def _validate_native_action(action):
                 or any(isinstance(check[key], bool) or not isinstance(check[key], (int, float))
                        or not math.isfinite(check[key]) for key in ("anchor_mm", "target_mm", "tolerance_mm"))
                 or check["target_mm"] < 0 or not 0 < check["tolerance_mm"] <= 5):
-            raise AdviserError("OpenAI did not return a complete native design action.")
+            raise PlanFormatError("The CAD plan contains an invalid measurement check. Use an internal feature name only for feature_extent, three origin coordinates, and a positive tolerance up to 5 mm.")
     return action
 
 
@@ -282,6 +304,8 @@ def _failure_category(error, report):
     message = str(error).lower()
     if "parameterized feature" in message or "dependency" in message or "final body" in message:
         return "editability"
+    if "disconnected solids" in message or "exactly one final solid" in message or "expected one final object" in message:
+        return "solid connectivity"
     if "preview" in message:
         return "preview"
     if "time limit" in message or "timed out" in message:
@@ -304,6 +328,8 @@ def _last_failure_message(diagnostics):
         measured, target, tolerance = (item.get(key) for key in ("measured_mm", "target_mm", "tolerance_mm"))
         if all(_finite_display_number(value) for value in (measured, target, tolerance)):
             return f" Last check: {name} measured {measured:g} mm; target {target:g} ± {tolerance:g} mm."
+    if category == "solid connectivity":
+        return " The features did not form one connected printable solid."
     line = re.search(r"generated line ([1-9][0-9]{0,4})", str(last.get("error", "")))
     location = f" near generated line {line.group(1)}" if category == "CAD program" and line else ""
     return f" Last failure category: {category}{location}."
@@ -333,7 +359,9 @@ def run_design(*, message, history, parent_model, parent_context, output, worker
 
     def failed(message):
         suffix = _last_failure_message(diagnostics)
-        recovery = " Keep the previous revision and retry with one change or clarify the dimensions." if diagnostics else ""
+        recovery = " You can retry with one change." if diagnostics else ""
+        if parent_model is not None:
+            recovery += " Your previous revision is available."
         return {"state": "failed", "message": message + suffix + recovery, "diagnostics": diagnostics,
                 "elapsed_seconds": round(time.monotonic() - started, 1)}
 
@@ -355,20 +383,32 @@ def run_design(*, message, history, parent_model, parent_context, output, worker
     previous_draft = None
     for attempt in range(1, 4):
         if deadline - time.monotonic() < 345:
-            return failed("The design turn reached its time limit. Your previous revision is unchanged.")
+            return failed("The design turn reached its time limit.")
         request_context["attempt"] = attempt
         request_context["worker_feedback"] = feedback
         request_context["previous_draft"] = previous_draft
-        update("planning" if attempt == 1 else "repairing", attempt)
+        phase = "planning" if attempt == 1 else "repairing"
+        update(phase, attempt)
         # Bound provider output across the whole turn, including repairs.
-        action = _validate_native_action(_native_decision(
-            request_context, max_output_tokens=(4500, 3500, 3000)[attempt - 1],
-            timeout_seconds=min(45, max(1, deadline - time.monotonic() - 300))))
+        try:
+            action = _validate_native_action(_native_decision(
+                request_context, max_output_tokens=(4500, 6000, 6000)[attempt - 1],
+                timeout_seconds=min(120, max(1, deadline - time.monotonic() - 300))))
+        except AdviserError as exc:
+            # These messages are defined by Enmesh. Never record a provider body or a partial program.
+            reason = str(exc)
+            diagnostics.append({"phase": phase,
+                                "attempt": attempt, "category": "planning", "error": reason})
+            if isinstance(exc, PlanFormatError) and attempt < 3:
+                request_context["planner_feedback"] = reason + " Return a compact, complete action with valid measurement checks."
+                continue
+            return {"state": "failed", "message": reason, "diagnostics": diagnostics,
+                    "elapsed_seconds": round(time.monotonic() - started, 1)}
         if action["kind"] == "question":
             return {"state": "needs_input", "message": action["message"],
                     **({"diagnostics": diagnostics} if diagnostics else {})}
         if deadline - time.monotonic() < 300:
-            return failed("The design turn reached its time limit. Your previous revision is unchanged.")
+            return failed("The design turn reached its time limit.")
         update("building", attempt)
         report = None
         attempt_started = time.monotonic()
@@ -409,8 +449,7 @@ def run_design(*, message, history, parent_model, parent_context, output, worker
                                 "elapsed_seconds": round(time.monotonic() - started, 1),
                                 "duration_seconds": round(time.monotonic() - attempt_started, 1),
                                 **feedback})
-    return failed("The CAD worker could not verify this design after three attempts. "
-                  "Your previous revision is unchanged.")
+    return failed("FreeCAD could not verify this design within three attempts.")
 
 
 def configure_status():

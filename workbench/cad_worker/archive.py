@@ -42,7 +42,7 @@ ALLOWED_XML_TAGS = {
 ALLOWED_TYPES = {
     "App::Part", "App::DocumentObjectGroup", "App::Origin", "App::Line",
     "App::Plane", "App::Point", "Part::Feature", "Part::Box",
-    "Part::Cylinder", "Part::Sphere", "Part::Cone", "Part::Torus",
+    "Part::Cylinder", "Part::Sphere", "Part::Cone", "Part::Torus", "Part::Ellipsoid",
     "Part::Cut", "Part::Fuse", "Part::Common", "Part::MultiFuse",
     "Part::MultiCommon", "Part::Compound", "Part::Extrusion", "Part::Revolution",
     "Part::Fillet", "Part::Chamfer", "Part::Thickness", "Part::Mirroring",

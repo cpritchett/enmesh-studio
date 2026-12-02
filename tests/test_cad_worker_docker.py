@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import math
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -19,6 +20,18 @@ class DockerQualification(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.supervisor = Supervisor(Path("/tmp/enmesh-qualification.sock"), IMAGE)
+
+    def test_native_ellipsoid_passes_independent_inspection_and_reopens(self):
+        first = self.supervisor.execute({"operation": "build", "parent": None, "checks": [],
+            "program": "body=doc.addObject('Part::Ellipsoid','Oval')\nbody.Radius1=5\nbody.Radius2=4\nbody.Radius3=3"})
+        inspected = self.supervisor.execute({"operation": "inspect", "parent": first["document"]})
+        self.assertEqual(inspected["report"]["measurements"]["solid_count"], 1)
+        self.assertAlmostEqual(inspected["report"]["measurements"]["volume_mm3"], 80 * math.pi, delta=0.25)
+        self.assertEqual(sorted(inspected["report"]["measurements"]["bbox_mm"]), [6, 8, 10])
+        feature = next(f for f in inspected["report"]["features"] if f["name"] == "Oval")
+        self.assertEqual(feature["parameters"]["Radius3"], 3)
+        self.assertTrue(inspected["report"]["preview"]["faces"])
+        self.assertTrue(base64.b64decode(inspected["mesh"]))
 
     def test_native_build_independent_inspection_and_parent_edit(self):
         first = self.supervisor.execute({"operation": "build", "parent": None,

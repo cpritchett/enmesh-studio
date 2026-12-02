@@ -21,7 +21,7 @@ def _material_intervals(shape, axis, origin):
     import FreeCAD as App
     import Part
 
-    bounds = shape.BoundBox
+    bounds = shape.optimalBoundingBox(False, False)
     lower = [bounds.XMin, bounds.YMin, bounds.ZMin]
     upper = [bounds.XMax, bounds.YMax, bounds.ZMax]
     start = list(origin)
@@ -70,7 +70,7 @@ def _contributing_feature(doc, final_tip, name):
 def check_dimensions(shape, measurements, requests, *, doc=None, final_tip=None):
     """Return per-request measurements and geometric witnesses in millimeters."""
     answer = []
-    box = shape.BoundBox
+    box = shape.optimalBoundingBox(False, False)
     lower = (box.XMin, box.YMin, box.ZMin)
     upper = (box.XMax, box.YMax, box.ZMax)
     for item in requests:
@@ -92,7 +92,7 @@ def check_dimensions(shape, measurements, requests, *, doc=None, final_tip=None)
                     feature_shape = getattr(feature, "Shape", None)
                     if feature_shape is None or feature_shape.isNull() or not feature_shape.isValid():
                         raise ValueError("Named feature has no valid saved BREP")
-                    feature_box = feature_shape.BoundBox
+                    feature_box = feature_shape.optimalBoundingBox(False, False)
                     low = (feature_box.XMin, feature_box.YMin, feature_box.ZMin)[axis]
                     high = (feature_box.XMax, feature_box.YMax, feature_box.ZMax)[axis]
                     scope = "contributing_feature"

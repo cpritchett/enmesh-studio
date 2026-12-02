@@ -58,6 +58,10 @@ class CadWorker:
             raise CadWorkerError("Isolated CAD worker is not configured")
         return cls(value)
 
+    def check_ready(self):
+        if not self.socket_path.is_socket():
+            raise CadWorkerError("Isolated CAD worker is unavailable")
+
     def _request(self, payload: dict) -> dict:
         data = json.dumps(payload, separators=(",", ":")).encode()
         if len(data) > MAX_REQUEST:
