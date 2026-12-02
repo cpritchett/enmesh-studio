@@ -110,3 +110,23 @@ The provider receives recent messages and selected design context. That context 
 To run the optional mobile UI regression, install Playwright for Python and its WebKit browser, then run `python3 tests/ui_browser.py`.
 
 Read the [design and milestone scope](docs/design.md). Run the focused tests with `python3 -m unittest discover -s tests`. See [contribution instructions](CONTRIBUTING.md) and the [AI use policy](AI_POLICY.md) before opening a pull request. The inherited code and its author retain the MIT notice in [LICENSE](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md) list external tools and the material this fork derives from the upstream project.
+
+### Save a revision to Manyfold
+
+Set `STUDIO_MANYFOLD_ORIGIN` to the HTTPS origin of your Manyfold instance. Set
+`STUDIO_MANYFOLD_TOKEN_FILE` to a restricted file that contains a bearer token
+with Manyfold's `upload` and `write` scopes. The token stays on the server.
+
+Set the destination as Manyfold's default library. Keep Manyfold's per-upload
+library selector off for API v0. New models inherit Manyfold's default
+visibility. Set that default to Private if the library contains private work.
+
+Select a revision and choose **Save to Manyfold**. Enmesh sends the editable
+FreeCAD document and an STL preview as one model. The model link opens in
+Manyfold. If the preview is empty at first, wait for Manyfold to process the files.
+
+Enmesh records the returned link on the revision. If Manyfold's response is
+lost after model creation starts, check the destination library before you
+retry. This prevents a second model when the first save already succeeded.
+
+[Manyfold API sources](https://github.com/manyfold3d/manyfold/tree/v0.154.4/spec/requests/api/v0)

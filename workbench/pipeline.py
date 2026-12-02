@@ -152,6 +152,18 @@ def inspect_gcode(path: Path) -> dict[str, Any]:
     }
 
 
+def export_stl(source: Path, stl: Path, freecad: str) -> None:
+    if not EXPORT_SCRIPT.is_file():
+        raise PipelineError("The FreeCAD export script is missing.")
+    env = os.environ.copy()
+    env["FCAD_INPUT"] = str(source)
+    env["STL_OUTPUT"] = str(stl)
+    freecad_program = _freecad_launch(freecad, env)
+    _run([str(freecad_program), str(EXPORT_SCRIPT)], env=env, timeout=180)
+    if not stl.is_file() or stl.stat().st_size == 0:
+        raise PipelineError("FreeCAD did not produce a nonempty mesh.")
+
+
 def run_job(
     job_dir: Path,
     source: Path,
@@ -201,11 +213,7 @@ def run_job(
         sliced = work / "orca"
         sliced.mkdir()
         if inspected_mesh is None:
-            env = os.environ.copy()
-            env["FCAD_INPUT"] = str(source)
-            env["STL_OUTPUT"] = str(stl)
-            freecad_program = _freecad_launch(freecad, env)
-            _run([str(freecad_program), str(EXPORT_SCRIPT)], env=env, timeout=180)
+            export_stl(source, stl, freecad)
         else:
             inspected_mesh = Path(inspected_mesh).resolve()
             if not inspected_mesh.is_relative_to(job_dir) or not inspected_mesh.is_file():
