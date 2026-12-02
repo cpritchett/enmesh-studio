@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -19,8 +20,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .adviser import AdviserError, configure_status
 from .auth import FLOW_COOKIE, SESSION_COOKIE, SESSION_SECONDS, OIDCAuth, cookie_value, set_cookie
+from .cad_worker import CadWorker, CadWorkerError
 from .pipeline import run_job
-from .projects import ProjectStore
+from .projects import ProjectBusyError, ProjectRequestConflictError, ProjectUnavailableError, ProjectStore
 
 APP_NAME = "Enmesh Studio"
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
@@ -147,7 +149,7 @@ class JobStore:
                 pass
         return sorted(jobs, key=lambda item: item.get("created_at", ""), reverse=True)
 
-    def create(self, file_name: str, source_bytes: bytes, profile_id: str, *, source_revision: dict | None = None) -> dict:
+    def create(self, file_name: str, source_bytes: bytes, profile_id: str, *, source_revision: dict | None = None, mesh_bytes: bytes | None = None) -> dict:
         if profile_id not in self.profiles:
             raise ValueError("Unknown profile")
         if (
@@ -159,12 +161,16 @@ class JobStore:
             raise ValueError("Upload a FreeCAD .FCStd document")
         if not source_bytes or len(source_bytes) > MAX_UPLOAD_BYTES:
             raise ValueError("The model is empty or exceeds 32 MiB")
+        if mesh_bytes is not None and (not mesh_bytes or len(mesh_bytes) > 64 * 1024 * 1024):
+            raise ValueError("The inspected mesh is empty or too large")
         identifier = uuid.uuid4().hex
         path = self.data_dir / identifier
         path.mkdir(mode=0o700)
         source = path / "source.FCStd"
         try:
             source.write_bytes(source_bytes)
+            if mesh_bytes is not None:
+                (path / "source.stl").write_bytes(mesh_bytes)
             snapshot = self.profiles[profile_id].copy()
             for key in ("machine", "process", "filament"):
                 destination = path / f"{key}.json"
@@ -186,6 +192,8 @@ class JobStore:
         }
         if source_revision is not None:
             job["source_revision"] = source_revision
+        if mesh_bytes is not None:
+            job["mesh_sha256"] = hashlib.sha256(mesh_bytes).hexdigest()
         with self.lock:
             _write_json(path / "job.json", job)
         self.executor.submit(self._process, identifier)
@@ -217,12 +225,23 @@ class JobStore:
                 job["status"] = "processing"
                 job["updated_at"] = _timestamp()
                 _write_json(path / "job.json", job)
+            source = path / "source.FCStd"
+            source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            if job.get("source_sha256", source_digest) != source_digest:
+                raise ValueError("The source no longer matches the submitted document.")
+            mesh = path / "source.stl"
+            if not job.get("mesh_sha256"):
+                CadWorker.from_env().export_mesh(source, mesh)
+                job["mesh_sha256"] = hashlib.sha256(mesh.read_bytes()).hexdigest()
+                with self.lock:
+                    _write_json(path / "job.json", job)
             review = run_job(
                 path,
                 path / "source.FCStd",
                 json.loads((path / "profile.json").read_text(encoding="utf-8")),
                 freecad=self.freecad,
                 orca=self.orca,
+                inspected_mesh=mesh, expected_mesh_sha256=job["mesh_sha256"],
             )
             if not isinstance(review, dict) or not (path / "output.gcode").is_file():
                 raise RuntimeError("The slicer did not produce a reviewable G-code file")
@@ -264,7 +283,12 @@ class LocalServer(ThreadingHTTPServer):
                              maker_group=os.environ[oidc_keys[4]], origin=public_origin) if all(configured) else None
         super().__init__(address, LocalHandler)
         self.store = store
+        self.preview_slot = threading.Lock()
         self.projects = ProjectStore(store.data_dir, store.freecad)
+
+    def server_close(self) -> None:
+        self.projects.close()
+        super().server_close()
 
 
 class LocalHandler(BaseHTTPRequestHandler):
@@ -395,7 +419,16 @@ class LocalHandler(BaseHTTPRequestHandler):
         elif path == "/api/jobs":
             self._json(200, self.server.store.list())
         elif path == "/api/assistant":
-            self._json(200, configure_status())
+            status = configure_status()
+            socket_path = os.environ.get("STUDIO_CAD_SOCKET", "")
+            worker_ready = bool(socket_path and Path(socket_path).is_absolute() and Path(socket_path).is_socket())
+            if not worker_ready:
+                status["message"] = "Isolated CAD worker needed"
+            elif not status["configured"]:
+                status["message"] = "Provider API key needed"
+            status["configured"] = bool(status["configured"] and worker_ready)
+            status["cad_worker_configured"] = worker_ready
+            self._json(200, status)
         elif path == "/api/projects":
             self._json(200, self.server.projects.list())
         elif re.fullmatch(r"/api/projects/[0-9a-f]{32}", path):
@@ -403,6 +436,17 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.projects.get(path.rsplit("/", 1)[-1]))
             except FileNotFoundError:
                 self._error(404, "Project not found")
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/runs/latest", path):
+            try:
+                self._json(200, self.server.projects.latest_run(path.split("/")[3]))
+            except FileNotFoundError:
+                self._error(404, "Project not found")
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/runs/[0-9a-f]{32}", path):
+            parts = path.split("/")
+            try:
+                self._json(200, self.server.projects.run(parts[3], parts[5]))
+            except FileNotFoundError:
+                self._error(404, "Run not found")
         elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/model", path):
             parts = path.split("/")
             try:
@@ -474,12 +518,34 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.projects.add_message(identifier, request["message"], request["revision_id"]))
             except FileNotFoundError:
                 self._error(404, "Project not found")
+            except ProjectBusyError as exc:
+                self._error(409, str(exc))
+            except ProjectUnavailableError as exc:
+                self._error(503, str(exc))
             except ValueError as exc:
                 self._error(400, str(exc))
             except AdviserError as exc:
                 self._error(502, str(exc))
             except Exception:
                 self._error(502, "The assistant is unavailable. Please retry this message.")
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/runs", path):
+            identifier = path.split("/")[3]
+            try:
+                request = self._json_body()
+                if set(request) != {"request_id", "message", "revision_id"}:
+                    raise ValueError("Provide request_id, message and revision_id")
+                run = self.server.projects.start_run(identifier, request["message"], request["revision_id"], request["request_id"])
+                self._json(202, run)
+            except FileNotFoundError:
+                self._error(404, "Project not found")
+            except ProjectBusyError as exc:
+                self._error(409, str(exc))
+            except ProjectRequestConflictError as exc:
+                self._error(409, str(exc))
+            except ProjectUnavailableError as exc:
+                self._error(503, str(exc))
+            except ValueError as exc:
+                self._error(400, str(exc))
         elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/slice", path):
             parts = path.split("/")
             try:
@@ -487,13 +553,49 @@ class LocalHandler(BaseHTTPRequestHandler):
                 if set(request) != {"profile_id"} or not isinstance(request["profile_id"], str):
                     raise ValueError("Provide a profile_id")
                 content = self.server.projects.model_bytes(parts[3], parts[5])
+                mesh = self.server.projects.mesh_bytes(parts[3], parts[5])
                 job = self.server.store.create("model.FCStd", content, request["profile_id"],
-                                               source_revision={"project_id": parts[3], "revision_id": parts[5]})
+                                               source_revision={"project_id": parts[3], "revision_id": parts[5]},
+                                               mesh_bytes=mesh)
                 self._json(202, job)
             except FileNotFoundError:
                 self._error(404, "Revision not found")
             except ValueError as exc:
                 self._error(400, str(exc))
+        elif path == "/api/models/preview":
+            if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/octet-stream":
+                self._error(415, "Use a FreeCAD file upload")
+                return
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                size = 0
+            name = unquote(self.headers.get("X-File-Name", ""))
+            if size <= 0 or size > MAX_UPLOAD_BYTES:
+                self._error(413, "Upload is empty or exceeds 32 MiB")
+                return
+            if not name.lower().endswith(".fcstd") or "/" in name or "\\" in name:
+                self._error(400, "Choose a FreeCAD .FCStd file")
+                return
+            if not self.server.preview_slot.acquire(blocking=False):
+                self._error(503, "FreeCAD is preparing another preview. Try again shortly.")
+                return
+            try:
+                with tempfile.TemporaryDirectory(prefix="enmesh-preview-") as temporary:
+                    model = Path(temporary) / "model.FCStd"
+                    content = self.rfile.read(size)
+                    if len(content) != size:
+                        self._error(400, "The model upload was incomplete.")
+                        return
+                    model.write_bytes(content)
+                    report = CadWorker.from_env().inspect(model)
+                    self._json(200, {**report, "source_sha256": hashlib.sha256(content).hexdigest()})
+            except CadWorkerError as exc:
+                self._error(422, str(exc))
+            except (OSError, ValueError):
+                self._error(422, "FreeCAD could not read or measure this document.")
+            finally:
+                self.server.preview_slot.release()
         elif path == "/api/jobs":
             if self.headers.get("Content-Type") != "application/octet-stream":
                 self._error(415, "Use a FreeCAD file upload")

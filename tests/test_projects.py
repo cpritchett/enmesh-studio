@@ -50,22 +50,22 @@ class ProjectApiTests(unittest.TestCase):
         return status, json.loads(content) if response.getheader("Content-Type", "").startswith("application/json") else content
 
     def test_conversation_revisions_failure_and_slice_binding(self):
-        def advise(messages, revision):
-            text = messages[-1]["content"]
-            if text == "Need dimensions":
-                return {"kind": "question", "message": "What size?", "params": None}
-            if text == "Bad edit":
-                return {"kind": "build", "message": "Updated.", "params": {"bad": True}}
-            return {"kind": "build", "message": "Preview ready.", "params": {"width": 20 if revision is None else 30}}
+        def design(*, message, history, parent_model, parent_context, output, worker, progress):
+            if message == "Need dimensions":
+                return {"state": "needs_input", "message": "What size?"}
+            if message == "Bad edit":
+                return {"state": "failed", "message": "Width must be positive"}
+            width = 20 if parent_model is None else 30
+            (output / "model.FCStd").write_bytes(b"FCStd " + str(width).encode())
+            (output / "model.stl").write_bytes(b"solid test\nendsolid test\n")
+            program = f"make({width})"
+            return {"state": "ready", "message": "Preview ready.", "program": program,
+                    "program_sha256": hashlib.sha256(program.encode()).hexdigest(),
+                    "report": {"measurements": {"width_mm": width}, "features": [{"name": "Box", "width": width}],
+                               "preview": {"points": [], "faces": []}, "checks": []}}
 
-        def build(folder, params, *, freecad):
-            if params.get("bad"):
-                raise ValueError("Width must be positive")
-            (folder / "model.FCStd").write_bytes(b"FCStd " + str(params["width"]).encode())
-            return {"width_mm": params["width"]}
-
-        self.server.projects._advise_fn = advise
-        self.server.projects._build_fn = build
+        self.server.projects._design_fn = design
+        self.server.projects._worker = object()
         status, project = self.request("POST", "/api/projects", {})
         self.assertEqual(status, 201)
         pid = project["id"]
@@ -80,9 +80,9 @@ class ProjectApiTests(unittest.TestCase):
         self.assertIsNone(first["parent_id"])
         self.assertEqual(first["source_sha256"], hashlib.sha256(b"FCStd 20").hexdigest())
         status, project = self.request("POST", f"/api/projects/{pid}/messages", {"message": "Bad edit", "revision_id": first["id"]})
-        self.assertEqual(status, 200)
-        self.assertEqual(len(project["revisions"]), 1)
-        self.assertIn("Width must be positive", project["messages"][-1]["content"])
+        self.assertEqual(status, 502)
+        self.assertEqual(len(self.request("GET", f"/api/projects/{pid}")[1]["revisions"]), 1)
+        self.assertIn("Width must be positive", self.request("GET", f"/api/projects/{pid}/runs/latest")[1]["message"])
         self.assertEqual(self.request("GET", f"/api/projects/{pid}/revisions/{first['id']}/model"), (200, b"FCStd 20"))
         status, project = self.request("POST", f"/api/projects/{pid}/messages", {"message": "Make wider", "revision_id": first["id"]})
         self.assertEqual(status, 200)
@@ -90,8 +90,9 @@ class ProjectApiTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/projects")[1][0]["revision_count"], 2)
         self.assertEqual(ProjectStore(self.root / "jobs", "freecad").get(pid)["messages"], project["messages"])
 
-        def fake_run(job_dir, source, profile, *, freecad, orca):
+        def fake_run(job_dir, source, profile, *, freecad, orca, **kwargs):
             self.assertEqual(source.read_bytes(), b"FCStd 20")
+            self.assertEqual(kwargs["expected_mesh_sha256"], first["mesh_sha256"])
             (job_dir / "output.gcode").write_bytes(b"G1 X1\n")
             return {"source": {"sha256": hashlib.sha256(source.read_bytes()).hexdigest()}, "review": {}}
         with patch("workbench.web.run_job", side_effect=fake_run):
@@ -110,11 +111,12 @@ class ProjectApiTests(unittest.TestCase):
         status, project = self.request("POST", "/api/projects", {})
         self.assertEqual(status, 201)
         pid = project["id"]
-        self.server.projects._advise_fn = lambda messages, revision: (_ for _ in ()).throw(RuntimeError("provider offline"))
+        self.server.projects._worker = object()
+        self.server.projects._design_fn = lambda **kwargs: (_ for _ in ()).throw(RuntimeError("provider offline"))
         status, response = self.request("POST", f"/api/projects/{pid}/messages", {"message": "A part", "revision_id": None})
         self.assertEqual(status, 502)
         self.assertEqual(self.request("GET", f"/api/projects/{pid}")[1]["messages"], [])
-        self.server.projects._advise_fn = lambda messages, revision: {"kind": "unsupported", "message": "Use a supported shape.", "params": None}
+        self.server.projects._design_fn = lambda **kwargs: {"state": "needs_input", "message": "What dimensions?"}
         status, response = self.request("POST", f"/api/projects/{pid}/messages", {"message": "A part", "revision_id": None})
         self.assertEqual(status, 200)
         self.assertEqual(len(response["messages"]), 2)
@@ -124,6 +126,29 @@ class ProjectApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", f"/api/projects/{pid}/revisions/{'a' * 32}/slice", {"profile_id": "example"})[0], 404)
         self.assertEqual(self.request("GET", f"/api/projects/{'a' * 32}")[0], 404)
         self.assertEqual(self.request("GET", f"/api/projects/../{pid}")[0], 404)
+
+    def test_async_run_replay_conflict_and_missing_worker(self):
+        pid = self.request("POST", "/api/projects", {})[1]["id"]
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}/runs/latest"), (200, None))
+        with patch.dict("os.environ", {"STUDIO_CAD_SOCKET": ""}):
+            self.assertEqual(self.request("POST", f"/api/projects/{pid}/runs", {"request_id": "unavailable", "message": "A bracket", "revision_id": None})[0], 503)
+        self.server.projects._worker = object()
+        self.server.projects._design_fn = lambda **kwargs: {"state": "needs_input", "message": "How wide?"}
+        payload = {"request_id": "phone-1", "message": "A bracket", "revision_id": None}
+        status, run = self.request("POST", f"/api/projects/{pid}/runs", payload)
+        self.assertEqual(status, 202)
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/runs", payload)[1]["id"], run["id"])
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/runs", {**payload, "message": "A hook"})[0], 409)
+        for _ in range(100):
+            final = self.request("GET", run["status_url"])[1]
+            if final["state"] == "needs_input":
+                break
+            time.sleep(0.01)
+        self.assertEqual(final["state"], "needs_input")
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}/runs/latest")[1]["id"], run["id"])
+        status, answer = self.request("POST", f"/api/projects/{pid}/runs", {"request_id": "phone-2", "message": "20 mm wide", "revision_id": None})
+        self.assertEqual(status, 202)
+        self.assertEqual(answer["reply_to_run_id"], run["id"])
 
 
 if __name__ == "__main__":

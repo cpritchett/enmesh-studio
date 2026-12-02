@@ -5,138 +5,218 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>__APP_NAME__</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0c171a; color: #e8f1ed; }
+    :root { color-scheme: light; font-family: "Instrument Sans", "Avenir Next", system-ui, sans-serif; background: #f3f6f9; color: #243247; }
     * { box-sizing: border-box; }
     body { margin: 0; }
     button, select, input, textarea { font: inherit; }
     button { cursor: pointer; }
-    .shell { max-width: 1220px; margin: auto; min-height: 100vh; display: grid; grid-template-columns: 260px minmax(0,1fr); }
-    aside { background: #142426; border-right: 1px solid #304346; padding: 28px 18px; }
-    .brand { font-weight: 750; font-size: 21px; letter-spacing: -.04em; margin-bottom: 32px; }
-    .brand span { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: #bbefcb; color: #11271d; margin-right: 9px; }
-    .overline { color: #92aca8; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
-    .jobs { display: grid; gap: 6px; margin-top: 12px; }
-    .jobs button { width: 100%; color: #c7d8d2; text-align: left; background: transparent; border: 0; border-radius: 10px; padding: 12px; }
-    .jobs button:hover, .jobs button.active { background: #263e3c; }
-    .jobs small { color: #9db4ae; display: block; margin-top: 4px; }
-    .project-list { margin-top: 20px; }
-    .account { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-    .account button { padding: 6px 10px; }
-    main { min-width: 0; padding: 32px; }
-    h1 { font-size: clamp(27px, 3vw, 36px); letter-spacing: -.05em; margin: 4px 0 22px; }
-    h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; }
-    p { line-height: 1.55; }
-    .grid { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(280px,.9fr); gap: 17px; align-items: start; }
-    .design-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 17px; margin-bottom: 17px; }
-    .stack { display: grid; gap: 17px; }
-    .card { border: 1px solid #334a49; background: #17282a; border-radius: 15px; overflow: hidden; }
-    .card h2 { padding: 16px 18px; border-bottom: 1px solid #304644; }
-    .cardbody { padding: 18px; }
-    .field { display: grid; gap: 7px; margin-bottom: 16px; }
-    label { color: #c7d9d1; font-size: 13px; font-weight: 650; }
-    select, input[type=file], textarea { width: 100%; background: #0e1d1e; color: #f0f6f1; border: 1px solid #4b6863; border-radius: 9px; padding: 11px; min-height: 43px; }
-    textarea { min-height: 96px; resize: vertical; line-height: 1.45; }
-    :focus-visible { outline: 3px solid #e8c777; outline-offset: 2px; }
-    button.primary, a.primary { background: #bbefcb; color: #11271d; border: 1px solid #bbefcb; font-weight: 750; padding: 11px 16px; border-radius: 9px; text-decoration: none; display: inline-block; }
-    button.secondary { background: #29403d; color: #e7f4eb; border: 1px solid #49635f; font-weight: 650; padding: 10px 15px; border-radius: 9px; }
-    button:disabled { opacity: .48; cursor: not-allowed; }
-    .hint, .muted { color: #a4bbb4; font-size: 13px; }
-    .status { background: #223a37; border: 1px solid #487461; border-radius: 8px; padding: 9px 11px; color: #d5f2de; font-size: 13px; display: inline-block; }
-    .status.failed, .status.interrupted { background: #473326; border-color: #a67548; color: #f7dabb; }
-    .summary { margin: 0 0 18px; font-size: 14px; }
-    .summary strong { display: block; color: #fff; margin-bottom: 4px; font-size: 19px; }
-    .pair { border-top: 1px solid #304644; padding: 10px 0; display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    :focus-visible { outline: 3px solid #4168c4; outline-offset: 3px; }
+    .skip { position: absolute; left: -9999px; top: 8px; z-index: 10; }
+    .skip:focus { left: 8px; }
+    .shell { min-height: 100vh; }
+    .app-header { background: #fcfdff; border-bottom: 1px solid #d5dde8; }
+    .header-inner { max-width: 1480px; margin: auto; min-height: 68px; padding: 12px 32px; display: flex; align-items: center; gap: 20px; }
+    .brand { display: flex; align-items: center; white-space: nowrap; font-weight: 700; font-size: 21px; letter-spacing: -.05em; }
+    .brand-mark { width: 26px; height: 24px; margin-right: 9px; display: grid; place-items: center; color: #2952ad; font-size: 25px; transform: skewY(-14deg); }
+    .header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .account { display: flex; align-items: center; gap: 8px; }
+    .history { position: relative; }
+    .history summary { list-style: none; cursor: pointer; }
+    .history summary::-webkit-details-marker { display: none; }
+    .history-panel { position: absolute; z-index: 5; right: 0; top: calc(100% + 8px); width: min(330px, calc(100vw - 24px)); max-height: 60vh; overflow: auto; background: #fcfdff; border: 1px solid #d3dbe5; box-shadow: 0 18px 40px #2b3d592b; border-radius: 9px; padding: 12px; }
+    .history-panel h2 { font-size: 14px; margin: 0 0 8px; }
+    .jobs { display: grid; gap: 4px; }
+    .jobs button { width: 100%; text-align: left; border: 0; background: transparent; color: #27374b; padding: 10px 12px; border-radius: 5px; overflow-wrap: anywhere; }
+    .jobs button:hover, .jobs button.active { background: #e9eef9; }
+    .jobs small { display: block; color: #536477; margin-top: 3px; }
+    main { max-width: 1480px; margin: auto; padding: 36px 32px 60px; min-width: 0; }
+    .title-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
+    h1 { font-size: clamp(27px, 3.2vw, 42px); letter-spacing: -.055em; line-height: 1.1; margin: 0; text-wrap: balance; }
+    h2 { font-size: 19px; letter-spacing: -.03em; margin: 0; }
+    h3 { font-size: 15px; margin: 0; }
+    p { line-height: 1.5; }
+    .source-name { margin: 7px 0 0; color: #536477; font-size: 14px; overflow-wrap: anywhere; }
+    .source-tabs { display: flex; gap: 8px; margin: 0 0 15px; }
+    button.primary, a.primary { display: inline-flex; align-items: center; justify-content: center; background: #2953ac; color: white; border: 1px solid #2953ac; font-weight: 600; padding: 10px 15px; border-radius: 6px; text-decoration: none; min-height: 42px; }
+    button.secondary, a.secondary, .history summary { display: inline-flex; align-items: center; justify-content: center; background: #fcfdff; color: #29394e; border: 1px solid #d5dde8; font-weight: 600; padding: 9px 13px; border-radius: 6px; text-decoration: none; min-height: 40px; }
+    .history summary { border-color: transparent; }
+    .source-tabs button[aria-selected=true] { background: #e9eef9; border-color: #b8c8e9; color: #254c9e; }
+    .design-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 31%, 410px); grid-template-rows: min-content 1fr; border: 1px solid #d5dde8; border-radius: 10px; overflow: hidden; background: #fcfdff; }
+    .preview-card { grid-column: 1; grid-row: 1 / span 2; min-width: 0; }
+    .preview-card h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .preview-card .cardbody { padding: 0; }
+    .preview-top { position: relative; aspect-ratio: 2.05; min-height: 350px; background: #e7edf2; overflow: hidden; display: grid; align-items: center; }
+    .preview-top::before { content: ""; position: absolute; inset: -50%; background-image: linear-gradient(30deg, transparent 49.5%, #cfdae4 50%, transparent 50.5%), linear-gradient(150deg, transparent 49.5%, #cfdae4 50%, transparent 50.5%); background-size: 50px 50px; opacity: .5; pointer-events: none; }
+    .view-toolbar { position: absolute; z-index: 1; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .view-toolbar strong { font-size: 12px; font-weight: 500; color: #536477; }
+    .view-toolbar strong::before { content: ""; display: inline-block; width: 6px; height: 6px; background: #2953ac; border-radius: 50%; margin-right: 7px; vertical-align: middle; }
+    #geometry { position: relative; width: 100%; z-index: 0; }
+    .preview { width: min(92%, 670px); max-height: 520px; display: block; margin: auto; filter: drop-shadow(0 14px 18px #5165792a); }
+    .preview text { fill: #314860; font: 13px "Instrument Sans", sans-serif; }
+    .preview .dimension { stroke: #5d768f; stroke-width: 1.5; }
+    .preview .part { fill: #bc8b47; stroke: #926e38; stroke-width: 1.2; }
+    .preview .hole { fill: #e7edf2; stroke: #926e38; stroke-width: 1.2; }
+    .preview .center { stroke: #6e7d8a; stroke-width: 1; stroke-dasharray: 4 4; }
+    .preview-empty { min-height: 350px; display: grid; place-items: center; text-align: center; padding: 45px; }
+    .preview-footer { border-top: 1px solid #d5dde8; min-height: 76px; padding: 12px 20px; background: #fcfdff; }
+    .measurement-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+    .measurement-list .pair { min-width: 0; border-top: 0; border-right: 1px solid #d5dde8; padding: 3px 14px; display: grid; gap: 4px; }
+    .measurement-list .pair:last-child { border-right: 0; }
+    .measurement-list .pair span:last-child { text-align: left; font-size: 20px; font-weight: 600; }
+    .preview-footer .field { display: inline-flex; margin: 10px 10px 0 0; }
+    .preview-footer > a.secondary { margin-top: 10px; vertical-align: top; }
+    .card { min-width: 0; }
+    #assistantCard, #importCard, #sliceSetup, #reviewCard { grid-column: 2; grid-row: 2; border-left: 1px solid #d5dde8; padding: 16px 22px; }
+    .design-grid > .source-tabs { grid-column: 2; grid-row: 1; align-self: start; align-items: center; border-left: 1px solid #d5dde8; padding: 12px 22px 0; margin: 0; }
+    .design-grid > .source-tabs button { font-size: 12px; padding: 6px 9px; min-height: 34px; }
+    .cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid #d5dde8; }
+    .cardhead h2 { flex: 1; }
+    .messages { max-height: 280px; min-height: 95px; overflow-y: auto; display: grid; align-content: start; gap: 10px; padding: 16px 0; }
+    .message { max-width: 96%; padding: 9px 11px; border-radius: 7px; background: #eef2f6; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+    .message.user { justify-self: end; background: #e7eefc; }
+    .message small { display: block; font-size: 11px; color: #5b6b7d; margin-bottom: 4px; }
+    .composer { border-top: 1px solid #d5dde8; padding-top: 15px; }
+    .composer label { display: block; margin-bottom: 8px; }
+    .composer .actions { margin-top: 10px; }
+    .field { display: grid; gap: 7px; margin-bottom: 15px; }
+    label { color: #304056; font-size: 13px; font-weight: 600; }
+    .select-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+    .select-wrap::after { content: ""; position: absolute; right: 13px; top: calc(50% - 4px); width: 7px; height: 7px; border: solid #64758a; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+    select { appearance: none; -webkit-appearance: none; padding: 9px 38px 9px 11px; min-height: 40px; min-width: 0; max-width: 100%; background: #fcfdff; text-overflow: ellipsis; }
+    .field .select-wrap { width: 100%; }
+    .field .select-wrap select { width: 100%; }
+    .preview-footer .field .select-wrap { width: auto; }
+    select, input[type=file], textarea { color: #27374b; border: 1px solid #c6d1de; border-radius: 5px; }
+    input[type=file] { width: 100%; padding: 10px; }
+    textarea { width: 100%; min-height: 88px; padding: 11px; resize: vertical; font-size: 16px; line-height: 1.5; }
+    .hint, .muted { color: #536477; font-size: 12px; }
+    .hint { margin-bottom: 0; }
+    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+    .status { display: inline-block; background: #e7f3ea; color: #275b37; padding: 6px 9px; border-radius: 5px; }
+    .status.failed, .status.interrupted { background: #fbead9; color: #7d3f11; }
+    .summary { margin-bottom: 14px; }
+    .summary strong { display: block; font-size: 18px; }
+    .pair { border-top: 1px solid #d5dde8; padding: 9px 0; display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
     .pair:first-child { border-top: 0; }
-    .pair span:first-child { color: #9fb8b0; }
+    .pair span:first-child { color: #526377; }
     .pair span:last-child { text-align: right; overflow-wrap: anywhere; }
-    .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
-    .cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 18px; border-bottom: 1px solid #304644; }
-    .cardhead h2 { padding: 0; border: 0; }
-    .messages { display: grid; gap: 11px; max-height: 390px; min-height: 180px; overflow-y: auto; padding: 18px; align-content: start; }
-    .message { max-width: 94%; padding: 10px 13px; border-radius: 12px; background: #29403d; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: 14px; }
-    .message.user { justify-self: end; background: #3a5144; }
-    .message small { display: block; color: #a9c5ba; font-size: 11px; font-weight: 750; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .06em; }
-    .composer { padding: 0 18px 18px; }
-    .composer .actions { margin-top: 9px; }
-    .preview { width: 100%; background: #102022; border: 1px solid #304644; border-radius: 10px; display: block; }
-    .preview text { fill: #e8f1ed; font: 13px system-ui, sans-serif; }
-    .preview .dimension { stroke: #a8d9b7; stroke-width: 1.5; }
-    .preview .part { fill: #35655b; stroke: #bbefcb; stroke-width: 2; }
-    .preview .hole { fill: #102022; stroke: #bbefcb; stroke-width: 2; }
-    .preview .center { stroke: #e8c777; stroke-width: 1; stroke-dasharray: 4 4; }
-    .preview-empty { min-height: 240px; display: grid; place-items: center; text-align: center; padding: 20px; background: #102022; border: 1px solid #304644; border-radius: 10px; }
-    .measurement-list { margin-top: 12px; }
-    .finding { border-left: 3px solid #cba972; padding: 8px 12px; background: #233431; margin: 8px 0; border-radius: 3px 7px 7px 3px; font-size: 13px; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: #102022; border-radius: 8px; padding: 12px; color: #c5ded3; font-size: 12px; }
-    .hidden { display: none !important; }
+    .finding { border-left: 3px solid #c28d3d; background: #f8f0e4; padding: 9px; margin: 8px 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: #eef2f6; padding: 10px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+    .grid .card { background: #fcfdff; border: 1px solid #d5dde8; border-radius: 8px; }
+    .grid h2 { border-bottom: 1px solid #d5dde8; padding: 15px 18px; }
+    .grid .cardbody, #importCard .cardbody, #sliceSetup .cardbody { padding: 16px 0; }
+    .grid .cardbody { padding: 16px 18px; }
+    #revisionDetails { margin-top: 12px; font-size: 13px; }
+    #revisionDetails summary { cursor: pointer; color: #536477; padding: 8px 0; }
+    #reviewCard .cardbody { padding: 16px 0; }
+    #revisionNotice, #assistantNotice, #notice { color: #7c4914; font-size: 13px; margin-top: 10px; }
+    .hidden, [hidden] { display: none !important; }
     .access-pending .maker-only { display: none !important; }
-    #notice { min-height: 22px; margin: 10px 0 0; color: #f6d098; }
-    @media(max-width: 1000px) { .design-grid { grid-template-columns: 1fr; } }
-    @media(max-width: 900px) { .shell { grid-template-columns: 190px minmax(0,1fr); } main { padding: 22px; } .grid { grid-template-columns: 1fr; } }
-    @media(max-width: 620px) { .shell { display: block; } aside { border-right: 0; border-bottom: 1px solid #304346; padding: 15px; } .brand { margin: 0 0 12px; } .jobs { display: flex; overflow-x: auto; } .jobs button { flex: 0 0 170px; } main { padding: 17px 14px 35px; } }
+    .access-pending #prepareSlice { display: none !important; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    @media (max-width: 800px) {
+      .header-inner { padding: 10px 16px; flex-wrap: wrap; }
+      main { padding: 22px 16px 40px; }
+      .design-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: none; }
+      .preview-card { grid-column: 1; grid-row: 1; }
+      .design-grid > .source-tabs { grid-column: 1; grid-row: 2; border-left: 0; border-top: 1px solid #d5dde8; padding: 12px 16px 0; }
+      #assistantCard, #importCard, #sliceSetup, #reviewCard { grid-column: 1; grid-row: 3; border-left: 0; }
+      .preview-top { min-height: 0; aspect-ratio: 1.5; }
+      .preview-empty { min-height: 220px; }
+      .grid { grid-template-columns: 1fr; }
+      .workspace-empty .preview-card { display: none; }
+      .workspace-empty .design-grid > .source-tabs { grid-row: 1; border-top: 0; }
+      .workspace-empty #assistantCard, .workspace-empty #importCard { grid-row: 2; }
+    }
+    @media (max-width: 520px) {
+      .app-header { position: relative; }
+      .history { position: static; }
+      .history-panel { top: 100%; right: 12px; }
+      .header-inner { gap: 7px; padding: 9px 12px; }
+      .brand { font-size: 19px; }
+      .header-actions { gap: 2px; }
+      .account { order: 3; width: 100%; justify-content: flex-end; }
+      .history summary, .header-actions button { padding: 7px 9px; }
+      main { padding: 18px 12px 38px; }
+      .title-row { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 10px; margin-bottom: 14px; }
+      .title-row h1 { font-size: 24px; }
+      .source-name { font-size: 12px; }
+      #prepareSlice { padding: 9px; }
+      #assistantCard, #importCard, #sliceSetup { padding: 16px; }
+      .preview-footer { padding: 12px 7px; }
+      .measurement-list .pair { padding: 3px 8px; }
+      .measurement-list .pair span:last-child { font-size: 18px; }
+      .source-tabs button { flex: 1; }
+      .source-tabs { flex-wrap: wrap; }
+      button, select { min-height: 44px; }
+    }
+    @media (max-width: 350px) {
+      .header-inner { justify-content: space-between; }
+      .header-actions { flex-wrap: wrap; justify-content: end; }
+      .title-row { grid-template-columns: 1fr; }
+      #prepareSlice { justify-self: start; }
+    }
   </style>
 </head>
 <body class="access-pending">
+<a class="skip secondary" href="#main">Skip to content</a>
 <div class="shell">
-  <aside>
-    <div class="brand"><span aria-hidden="true">E</span>__APP_NAME__</div>
-    <div class="overline">Designs</div>
-    <div class="jobs" id="projects" aria-label="Saved designs"></div>
-    <div class="project-list maker-only"><button type="button" class="secondary" id="newProject">New design</button></div>
-    <div class="project-list overline">Jobs</div>
-    <div class="jobs" id="jobs" aria-label="Saved jobs"></div>
-  </aside>
-  <main>
-    <div class="account"><span class="muted" id="sessionRole" role="status">Checking access…</span><button type="button" class="secondary hidden" id="signOut">Sign out</button></div>
-    <div class="overline">Local print preparation</div>
-    <h1>Prepare a print</h1>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">≋</span>__APP_NAME__</div>
+      <div class="header-actions">
+        <details class="history" name="workspace-library" id="designHistory"><summary>Designs</summary><div class="history-panel"><h2>Saved designs</h2><div class="jobs" id="projects" aria-label="Saved designs"></div></div></details>
+        <details class="history" name="workspace-library" id="jobHistory"><summary>Jobs</summary><div class="history-panel"><h2>Job history</h2><div class="jobs" id="jobs" aria-label="Saved jobs"></div></div></details>
+        <div class="project-list maker-only"><button type="button" class="secondary" id="newProject">New design</button></div>
+      </div>
+      <div class="account"><span class="muted" id="sessionRole" role="status">Checking access…</span><button type="button" class="secondary hidden" id="signOut">Sign out</button></div>
+    </div>
+  </header>
+  <main id="main" class="workbench workspace-empty">
+    <div class="title-row">
+      <div><h1 id="workbenchTitle">New design</h1><p class="source-name" id="sourceName">Describe the part you want to make.</p></div>
+      <button type="button" class="primary maker-only" id="prepareSlice" disabled>Prepare slice</button>
+    </div>
     <div class="design-grid">
-      <section class="card" aria-labelledby="assistantHeading">
-        <div class="cardhead"><h2 id="assistantHeading">Design assistant</h2><span class="muted" id="assistantState" role="status">Checking setup…</span></div>
-        <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Design conversation"><p class="muted">Describe a simple plate to start a design.</p></div>
-        <form id="messageForm" class="composer maker-only">
-          <label for="message">Describe a part or a change</label>
-          <textarea id="message" required placeholder="Make a 60 × 30 × 4 mm plate with two 5 mm mounting holes 40 mm apart"></textarea>
-          <div class="actions"><button type="submit" class="primary" id="sendMessage">Send</button></div>
-          <p class="hint">Review measured geometry before slicing. The assistant can revise the selected design.</p>
-          <div id="assistantNotice" role="alert" aria-live="assertive"></div>
-        </form>
-      </section>
-      <section class="card" aria-labelledby="previewHeading">
+      <div class="source-tabs" role="tablist" aria-label="Choose a model source">
+        <button type="button" class="secondary maker-only" id="describeTab" role="tab" aria-selected="true" aria-controls="assistantCard">Describe a part</button>
+        <button type="button" class="secondary maker-only" id="importTab" role="tab" aria-selected="false" aria-controls="importCard">Import a model</button>
+      </div>
+      <section class="card preview-card" aria-labelledby="previewHeading">
         <h2 id="previewHeading">Measured preview</h2>
         <div class="cardbody">
-          <div class="field"><label for="revision">Revision</label><select id="revision" disabled><option>No revision yet</option></select></div>
-          <div id="geometry"><div class="preview-empty muted">A measured preview appears when the assistant creates a model.</div></div>
-          <div class="actions"><a id="downloadModel" class="primary hidden">Download FreeCAD model</a><button type="button" id="sliceRevision" class="secondary maker-only" disabled>Slice this revision</button></div>
-          <div id="revisionNotice" role="status" aria-live="polite"></div>
+          <div class="preview-top">
+            <div class="view-toolbar"><strong>Model view</strong><label class="select-wrap"><span class="sr">View angle</span><select id="viewAngle" aria-label="View angle"><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label></div>
+            <div id="geometry"><div class="preview-empty muted">A preview appears after you create or import a model.</div></div>
+          </div>
+          <div class="preview-footer"><div id="measurements"></div><div class="field"><label class="sr" for="revision">Revision</label><span class="select-wrap"><select id="revision" aria-label="Revision" disabled><option>No revision yet</option></select></span></div><a id="downloadModel" class="secondary hidden">Download FreeCAD model</a><details id="revisionDetails"><summary>Model details</summary><div id="revisionDetailsContent"></div></details><div id="revisionNotice" role="status" aria-live="polite"></div></div>
         </div>
       </section>
+      <section class="card" id="assistantCard" aria-labelledby="assistantHeading">
+        <div class="cardhead"><h2 id="assistantHeading">Design assistant</h2><span class="muted" id="assistantState" role="status">Checking setup…</span></div>
+        <div class="messages hidden" id="messages" role="log" aria-live="polite" aria-label="Design conversation"><p class="muted">What do you want to make? Describe its use and the dimensions that matter.</p></div>
+        <form id="messageForm" class="composer maker-only">
+          <label for="message">Describe a part</label>
+          <textarea id="message" name="description" autocomplete="off" required placeholder="Describe the part, its size, and what it needs to fit…"></textarea>
+          <div class="actions"><button type="submit" class="primary" id="sendMessage">Create preview</button></div>
+          <p class="hint">Your provider receives this conversation and selected design details, which can include earlier modeling code. Your model files and printer profiles stay here.</p>
+          <div id="assistantNotice" role="status" aria-live="polite"></div>
+        </form>
+      </section>
+      <section class="card hidden" id="importCard" aria-labelledby="prepareHeading">
+        <h2 id="prepareHeading">Import a FreeCAD model</h2>
+        <div class="cardbody"><form id="uploadForm" class="maker-only"><div class="field"><label for="model">FreeCAD model</label><input id="model" type="file" accept=".FCStd,.fcstd" required></div><button type="submit" id="previewImport" class="secondary">Preview model</button></form><div id="notice" role="status" aria-live="polite"></div></div>
+      </section>
+      <section class="card hidden" id="sliceSetup" aria-labelledby="sliceSetupHeading">
+        <h2 id="sliceSetupHeading">Slice setup</h2>
+        <div class="cardbody"><div class="field"><label for="profile">Slicer profile</label><span class="select-wrap"><select id="profile" required></select></span></div><div class="actions"><button type="button" id="sliceRevision" class="primary maker-only" disabled>Slice revision</button><button type="button" id="backToDesign" class="secondary">Back to design</button></div></div>
+      </section>
+      <section class="card hidden" id="reviewCard" aria-labelledby="reviewHeading"><h2 id="reviewHeading">Job review</h2><div class="cardbody" id="reviewContent"><p class="muted">Select a saved job or slice a FreeCAD model.</p></div></section>
     </div>
     <div class="grid">
-      <div class="stack">
-        <section class="card" aria-labelledby="prepareHeading">
-          <h2 id="prepareHeading">FreeCAD to G-code</h2>
-          <div class="cardbody">
-            <form id="uploadForm" class="maker-only">
-              <div class="field"><label for="model">FreeCAD model</label><input id="model" type="file" accept=".FCStd,.fcstd" required></div>
-              <div class="field"><label for="profile">Slicer profile</label><select id="profile" required></select></div>
-              <button type="submit" id="sliceButton" class="primary">Slice model</button>
-            </form>
-            <p class="hint maker-only">The selected profile supplies the machine, process, and filament settings. Your model stays on this computer.</p>
-            <div id="notice" role="status" aria-live="polite"></div>
-          </div>
-        </section>
-        <section class="card" id="reviewCard" aria-labelledby="reviewHeading">
-          <h2 id="reviewHeading">Job review</h2>
-          <div class="cardbody" id="reviewContent"><p class="muted">Select a saved job or slice a FreeCAD model.</p></div>
-        </section>
-      </div>
-      <div class="stack">
-        <section class="card" aria-labelledby="detailsHeading">
-          <h2 id="detailsHeading">Slice evidence</h2>
-          <div class="cardbody" id="evidence"><p class="muted">Source, profile, and output details appear after slicing.</p></div>
-        </section>
-      </div>
+      <div class="stack"><section class="card hidden" id="evidenceCard" aria-labelledby="detailsHeading"><h2 id="detailsHeading">Slice evidence</h2><div class="cardbody" id="evidence"><p class="muted">Source, profile, and output details appear after slicing.</p></div></section></div>
     </div>
   </main>
 </div>
@@ -150,6 +230,9 @@
   const projectsNode = document.getElementById('projects');
   const messagesNode = document.getElementById('messages');
   const geometryNode = document.getElementById('geometry');
+  const measurementsNode = document.getElementById('measurements');
+  const revisionDetails = document.getElementById('revisionDetails');
+  const revisionDetailsContent = document.getElementById('revisionDetailsContent');
   const revisionSelect = document.getElementById('revision');
   const assistantNotice = document.getElementById('assistantNotice');
   const revisionNotice = document.getElementById('revisionNotice');
@@ -158,12 +241,139 @@
   const sliceRevisionButton = document.getElementById('sliceRevision');
   const downloadModel = document.getElementById('downloadModel');
   const signOut = document.getElementById('signOut');
+  const prepareSlice = document.getElementById('prepareSlice');
+  const sliceSetup = document.getElementById('sliceSetup');
+  const backToDesign = document.getElementById('backToDesign');
+  const viewAngle = document.getElementById('viewAngle');
+  const workbenchTitle = document.getElementById('workbenchTitle');
+  if (window.matchMedia('(max-width: 620px)').matches) {
+    document.getElementById('designHistory').open = false;
+    document.getElementById('jobHistory').open = false;
+  }
   let canMake = false;
   let currentProject = null;
   let selectedRevision = null;
   let assistantConfigured = false;
   let selectedJob = null;
   let refreshTimer = null;
+  let activeSource = null;
+  let sourceEpoch = 0;
+  let importedFile = null;
+  let watchingRun = false;
+  let lastMeasurements = null;
+  function showSliceSetup(open) {
+    const importing = document.getElementById('importTab').getAttribute('aria-selected') === 'true';
+    if (sliceSetup) sliceSetup.classList.toggle('hidden', !open);
+    if (open) document.getElementById('reviewCard').classList.add('hidden');
+    if (messageForm) messageForm.classList.toggle('hidden', open || !canMake);
+    document.getElementById('assistantCard').classList.toggle('hidden', open || importing);
+    document.getElementById('importCard').classList.toggle('hidden', open || !importing);
+    if (prepareSlice) {
+      prepareSlice.classList.toggle('hidden', open || !activeSource || !canMake);
+      prepareSlice.disabled = !activeSource || !canMake || watchingRun;
+    }
+    if (open) document.getElementById('profile').focus();
+  }
+  if (prepareSlice) prepareSlice.onclick = () => showSliceSetup(true);
+  function returnToDesign() {
+    selectedJob = null;
+    clearTimeout(refreshTimer);
+    document.getElementById('reviewCard').classList.add('hidden');
+    document.getElementById('evidenceCard').classList.add('hidden');
+    document.getElementById(activeSource?.kind === 'import' ? 'importCard' : 'assistantCard').classList.remove('hidden');
+    showSliceSetup(false);
+    if (activeSource?.kind === 'revision' && canMake) document.getElementById('message').focus({preventScroll: true});
+    else prepareSlice?.focus({preventScroll: true});
+  }
+  if (backToDesign) backToDesign.onclick = returnToDesign;
+  let orbitYaw = 0;
+  function redrawPreview() {
+    drawGeometry(lastMeasurements);
+  }
+  if (viewAngle) viewAngle.onchange = () => {
+    orbitYaw = 0;
+    redrawPreview();
+  };
+  let drag = null;
+  geometryNode.onpointerdown = event => {
+    if (event.pointerType === 'touch' || !lastMeasurements?.preview?.points) return;
+    drag = {x: event.clientX, yaw: orbitYaw};
+    geometryNode.setPointerCapture(event.pointerId);
+  };
+  geometryNode.onpointermove = event => {
+    if (!drag || Math.abs(event.clientX - drag.x) < 3) return;
+    orbitYaw = drag.yaw + (event.clientX - drag.x) / 180;
+    if (viewAngle) {
+      if (!viewAngle.querySelector('[value="orbit"]')) viewAngle.add(new Option('Orbit', 'orbit'));
+      viewAngle.value = 'orbit';
+    }
+    redrawPreview();
+  };
+  geometryNode.onpointerup = geometryNode.onpointercancel = () => { drag = null; };
+  function bookmark(project, revision) {
+    const url = new URL(window.location.href);
+    for (const [key, value] of [['design', project], ['rev', revision]]) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    window.history.replaceState(null, '', url);
+  }
+  function setWorking(working) {
+    watchingRun = working;
+    sendButton.disabled = working || !assistantConfigured || !canMake;
+    revisionSelect.disabled = working || !currentProject?.revisions?.length;
+    if (prepareSlice) prepareSlice.disabled = working || !canMake || !activeSource;
+  }
+  const describeTab = document.getElementById('describeTab');
+  const importTab = document.getElementById('importTab');
+  const sourceName = document.getElementById('sourceName');
+  function chooseMode(mode, focusInput = true) {
+    const importing = mode === 'import';
+    const describing = mode === 'describe';
+    document.getElementById('previewHeading').closest('section').classList.toggle('hidden', mode === 'history');
+    describeTab.setAttribute('aria-selected', String(describing));
+    importTab.setAttribute('aria-selected', String(importing));
+    document.getElementById('assistantCard').classList.toggle('hidden', !describing);
+    document.getElementById('importCard').classList.toggle('hidden', !importing);
+    if (importing) { form.reset(); document.getElementById('model').focus(); }
+    else if (describing && canMake && focusInput) document.getElementById('message').focus();
+  }
+  describeTab.onclick = () => { if (describeTab.getAttribute('aria-selected') !== 'true') { clearActive(); chooseMode('describe'); } };
+  importTab.onclick = () => { if (importTab.getAttribute('aria-selected') !== 'true') { clearActive(); chooseMode('import'); } };
+  function clearActive() {
+    sourceEpoch++;
+    activeSource = null;
+    showSliceSetup(false);
+    lastMeasurements = null;
+    currentProject = null;
+    setWorking(false);
+    bookmark(null, null);
+    selectedRevision = null;
+    selectedJob = null;
+    importedFile = null;
+    messagesNode.replaceChildren();
+    messagesNode.classList.add('hidden');
+    document.getElementById('message').value = '';
+    document.querySelector('label[for="message"]').textContent = 'Describe a part';
+    document.getElementById('message').placeholder = 'Describe the part, its size, and what it needs to fit…';
+    sendButton.textContent = 'Create preview';
+    revisionSelect.replaceChildren(new Option('No revision yet', ''));
+    revisionSelect.disabled = true;
+    assistantNotice.textContent = '';
+    revisionNotice.textContent = '';
+    noticeNode.textContent = '';
+    for (const node of document.querySelectorAll('#projects .active, #jobs .active')) node.classList.remove('active');
+    sourceName.textContent = 'Choose a design or import a model.';
+    if (workbenchTitle) workbenchTitle.textContent = 'New design';
+    preview(null);
+    reviewNode.replaceChildren();
+    evidenceNode.replaceChildren();
+    document.getElementById('reviewCard').classList.add('hidden');
+    document.getElementById('evidenceCard').classList.add('hidden');
+    sliceRevisionButton.disabled = true;
+    downloadModel.classList.add('hidden');
+    clearTimeout(refreshTimer);
+  }
 
   async function request(path, options) {
     const response = await fetch(path, {cache: 'no-store', ...options});
@@ -204,15 +414,107 @@
     return element;
   }
   function preview(measurements) {
+    lastMeasurements = measurements;
+    document.getElementById('main').classList.toggle('workspace-empty', !measurements);
+    revisionDetailsContent.replaceChildren();
+    revisionDetails.classList.add('hidden');
+    revisionDetails.open = false;
+    drawGeometry(measurements);
+  }
+  function drawGeometry(measurements) {
     geometryNode.replaceChildren();
+    measurementsNode.replaceChildren();
+    viewAngle.parentElement.hidden = !measurements?.preview?.faces?.length;
     if (!measurements) {
       const empty = document.createElement('div');
       empty.className = 'preview-empty muted';
-      empty.textContent = 'A measured preview appears when the assistant creates a model.';
+      empty.textContent = 'A preview appears after you create or import a model.';
       geometryNode.append(empty);
       return;
     }
     const m = measurements;
+    if (m.shape === 'cup') {
+      const outer = Number(m.outer_diameter_mm);
+      const height = Number(m.height_mm);
+      const wall = Number(m.wall_thickness_mm);
+      const base = Number(m.base_thickness_mm);
+      if (![outer, height, wall, base].every(value => Number.isFinite(value) && value > 0)) return;
+      const svg = svgElement('svg', {class: 'preview', viewBox: '0 0 600 390', role: 'img', 'aria-label': 'Measured top and side views of a hollow cup'});
+      svg.append(svgElement('circle', {cx: 180, cy: 170, r: 105, class: 'part'}));
+      svg.append(svgElement('circle', {cx: 180, cy: 170, r: 105 * (outer - 2 * wall) / outer, class: 'hole'}));
+      svg.append(svgElement('rect', {x: 365, y: 75, width: 150, height: 220, class: 'part'}));
+      svg.append(svgElement('rect', {x: 365 + 150 * wall / outer, y: 75, width: 150 * (outer - 2 * wall) / outer, height: 220 * (height - base) / height, class: 'hole'}));
+      svg.append(svgElement('text', {x: 180, y: 340, 'text-anchor': 'middle'}, 'Outside diameter ' + formatMm(outer)));
+      svg.append(svgElement('text', {x: 440, y: 340, 'text-anchor': 'middle'}, 'Height ' + formatMm(height)));
+      geometryNode.append(svg);
+      const list = document.createElement('div');
+      list.className = 'measurement-list';
+      line(list, 'Outside diameter', formatMm(outer));
+      line(list, 'Height', formatMm(height));
+      line(list, 'Wall', formatMm(wall));
+      line(list, 'Floor', formatMm(base));
+      measurementsNode.append(list);
+      return;
+    }
+    if (m.preview && Array.isArray(m.preview.points) && Array.isArray(m.preview.faces)) {
+      const points = m.preview.points;
+      const angle = viewAngle?.value || 'iso';
+      const projected = points.map(point => {
+        const [x, y, z] = point.map(Number);
+        if (angle === 'top') return [x, -y, z];
+        if (angle === 'front') return [x, -z, -y];
+        const rotatedX = x * Math.cos(orbitYaw) - y * Math.sin(orbitYaw);
+        const rotatedY = x * Math.sin(orbitYaw) + y * Math.cos(orbitYaw);
+        return [(rotatedX - rotatedY) * .707, (rotatedX + rotatedY) * .408 - z * .816, (rotatedX + rotatedY + z) * .577];
+      });
+      if (!projected.length || !projected.every(point => point.every(Number.isFinite))) return;
+      const xs = projected.map(point => point[0]), ys = projected.map(point => point[1]);
+      const minX = Math.min(...xs), minY = Math.min(...ys);
+      const spanX = Math.max(...xs) - minX, spanY = Math.max(...ys) - minY;
+      const scale = Math.min(490 / Math.max(1, spanX), 280 / Math.max(1, spanY));
+      const left = (600 - spanX * scale) / 2;
+      const top = (390 - spanY * scale) / 2;
+      const svg = svgElement('svg', {class: 'preview', viewBox: '0 0 600 390', role: 'img', 'aria-label': 'Measured FreeCAD model'});
+      const faces = m.preview.faces.filter(face => Array.isArray(face) && face.length === 3 && face.every(i => Number.isInteger(i) && projected[i]));
+      faces.sort((a, b) => a.reduce((sum, i) => sum + projected[i][2], 0) - b.reduce((sum, i) => sum + projected[i][2], 0));
+      for (const face of faces) {
+        const [a, b, c] = face.map(i => points[i].map(Number));
+        const u = b.map((n, i) => n - a[i]), v = c.map((n, i) => n - a[i]);
+        const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        const length = Math.hypot(...normal) || 1;
+        const light = Math.abs((normal[0] * .3 + normal[1] * .5 + normal[2] * .8) / length);
+        const vertices = face.map(i => `${left + (projected[i][0] - minX) * scale},${top + (projected[i][1] - minY) * scale}`).join(' ');
+        svg.append(svgElement('polygon', {points: vertices, fill: `hsl(36 48% ${39 + light * 24}%)`, stroke: 'none'}));
+      }
+      const seen = new Set();
+      for (const face of faces.length <= 12 ? faces : []) {
+        for (const [a, b] of [[face[0], face[1]], [face[1], face[2]], [face[2], face[0]]]) {
+          if (!projected[a] || !projected[b]) continue;
+          const key = [a, b].sort((left, right) => left - right).join(':');
+          if (seen.has(key)) continue;
+          seen.add(key);
+          svg.append(svgElement('line', {x1: left + (projected[a][0] - minX) * scale, y1: top + (projected[a][1] - minY) * scale, x2: left + (projected[b][0] - minX) * scale, y2: top + (projected[b][1] - minY) * scale, class: 'dimension'}));
+        }
+      }
+      geometryNode.append(svg);
+      const list = document.createElement('div');
+      list.className = 'measurement-list';
+      line(list, 'Width', formatMm(m.width_mm));
+      line(list, 'Depth', formatMm(m.depth_mm));
+      line(list, 'Height', formatMm(m.height_mm));
+      measurementsNode.append(list);
+      return;
+    }
+    if (Number.isFinite(Number(m.depth_mm)) && Number.isFinite(Number(m.height_mm))) {
+      paragraph(geometryNode, 'This model is too detailed for the browser preview. The measured size is available for review.', 'muted');
+      const list = document.createElement('div');
+      list.className = 'measurement-list';
+      line(list, 'Width', formatMm(m.width_mm));
+      line(list, 'Depth', formatMm(m.depth_mm));
+      line(list, 'Height', formatMm(m.height_mm));
+      measurementsNode.append(list);
+      return;
+    }
     const length = Number(m.length_mm);
     const width = Number(m.width_mm);
     const thickness = Number(m.thickness_mm);
@@ -228,7 +530,7 @@
     const svg = svgElement('svg', {class: 'preview', viewBox: '0 0 600 390', role: 'img', 'aria-labelledby': 'previewTitle previewDescription'});
     svg.append(svgElement('title', {id: 'previewTitle'}, 'Measured top view of plate'));
     svg.append(svgElement('desc', {id: 'previewDescription'}, `${formatMm(length)} long, ${formatMm(width)} wide, ${formatMm(thickness)} thick, ${Number(m.hole_count) || 0} through holes.`));
-    const line = (x1, y1, x2, y2, className = 'dimension') => svg.append(svgElement('line', {x1, y1, x2, y2, class: className}));
+    const guide = (x1, y1, x2, y2, className = 'dimension') => svg.append(svgElement('line', {x1, y1, x2, y2, class: className}));
     const label = (value, tx, ty, extra = {}) => svg.append(svgElement('text', {x: tx, y: ty, ...extra}, value));
     svg.append(svgElement('rect', {x, y, width: w, height: h, rx: 2, class: 'part'}));
     const centers = Array.isArray(m.centers_mm) ? m.centers_mm : [];
@@ -238,27 +540,27 @@
       const cy = y + h - Number(center[1]) * scale;
       const radius = Math.max(3, Number(m.hole_diameter_mm || 0) * scale / 2);
       svg.append(svgElement('circle', {cx, cy, r: radius, class: 'hole'}));
-      line(cx - 9, cy, cx + 9, cy, 'center');
-      line(cx, cy - 9, cx, cy + 9, 'center');
+      guide(cx - 9, cy, cx + 9, cy, 'center');
+      guide(cx, cy - 9, cx, cy + 9, 'center');
     }
     const dimensionY = y + h + 28;
-    line(x, y + h + 5, x, dimensionY + 5);
-    line(x + w, y + h + 5, x + w, dimensionY + 5);
-    line(x, dimensionY, x + w, dimensionY);
+    guide(x, y + h + 5, x, dimensionY + 5);
+    guide(x + w, y + h + 5, x + w, dimensionY + 5);
+    guide(x, dimensionY, x + w, dimensionY);
     label(formatMm(length), x + w / 2, dimensionY - 6, {'text-anchor': 'middle'});
     const dimensionX = x - 27;
-    line(x - 5, y, dimensionX - 5, y);
-    line(x - 5, y + h, dimensionX - 5, y + h);
-    line(dimensionX, y, dimensionX, y + h);
+    guide(x - 5, y, dimensionX - 5, y);
+    guide(x - 5, y + h, dimensionX - 5, y + h);
+    guide(dimensionX, y, dimensionX, y + h);
     label(formatMm(width), dimensionX - 8, y + h / 2, {transform: `rotate(-90 ${dimensionX - 8} ${y + h / 2})`, 'text-anchor': 'middle'});
     if (centers.length === 2 && Number.isFinite(Number(m.hole_spacing_mm))) {
       const a = x + Number(centers[0][0]) * scale;
       const b = x + Number(centers[1][0]) * scale;
       const cy = y + h - Number(centers[0][1]) * scale;
       const guideY = Math.max(31, y - 23);
-      line(a, cy - 7, a, guideY);
-      line(b, cy - 7, b, guideY);
-      line(a, guideY, b, guideY);
+      guide(a, cy - 7, a, guideY);
+      guide(b, cy - 7, b, guideY);
+      guide(a, guideY, b, guideY);
       label('Centers ' + formatMm(m.hole_spacing_mm), (a + b) / 2, guideY - 7, {'text-anchor': 'middle'});
     }
     label('Top view · thickness ' + formatMm(thickness), 300, 376, {'text-anchor': 'middle'});
@@ -269,24 +571,37 @@
     line(list, 'Through holes', Number(m.hole_count) || 0);
     if (Number(m.hole_count) > 0) line(list, 'Hole diameter', formatMm(m.hole_diameter_mm));
     if (Number(m.hole_count) === 2) line(list, 'Center spacing', formatMm(m.hole_spacing_mm));
-    geometryNode.append(list);
+    measurementsNode.append(list);
   }
   function renderProject(project, preferredRevision) {
     currentProject = project;
+    showSliceSetup(false);
     assistantNotice.textContent = '';
     const messages = Array.isArray(project.messages) ? project.messages : [];
     messagesNode.replaceChildren();
-    if (!messages.length) paragraph(messagesNode, 'Describe a simple plate to start a design.', 'muted');
-    for (const item of messages) {
+    messagesNode.classList.toggle('hidden', !messages.length);
+    const revisions = Array.isArray(project.revisions) ? project.revisions : [];
+    selectedRevision = revisions.find(revision => revision.id === preferredRevision) || revisions.at(-1) || null;
+    const earlierRevision = selectedRevision && selectedRevision !== revisions.at(-1);
+    const latestIndex = messages.findLastIndex(item => item.role === 'assistant' &&
+      (!earlierRevision || item.run_id === selectedRevision.run_id));
+    const visibleIndex = latestIndex < 0 && !earlierRevision ? messages.length - 1 : latestIndex;
+    const older = messages.length > 1 || (messages.length && visibleIndex < 0) ? document.createElement('details') : null;
+    if (older) {
+      const summary = document.createElement('summary');
+      summary.textContent = 'Conversation history';
+      older.append(summary);
+      messagesNode.append(older);
+    }
+    for (const [index, item] of messages.entries()) {
       const bubble = document.createElement('div');
       bubble.className = 'message ' + (item.role === 'user' ? 'user' : 'assistant');
       const role = document.createElement('small');
       role.textContent = item.role === 'user' ? 'You' : 'Assistant';
       bubble.append(role, document.createTextNode(String(item.content || '')));
-      messagesNode.append(bubble);
+      (older && index !== visibleIndex ? older : messagesNode).append(bubble);
     }
-    messagesNode.scrollTop = messagesNode.scrollHeight;
-    const revisions = Array.isArray(project.revisions) ? project.revisions : [];
+    messagesNode.scrollTop = 0;
     revisionSelect.replaceChildren();
     if (!revisions.length) {
       revisionSelect.append(new Option('No revision yet', ''));
@@ -295,13 +610,43 @@
       revisions.forEach((revision, index) => revisionSelect.append(new Option(`Revision ${index + 1}`, revision.id)));
       revisionSelect.disabled = false;
     }
-    selectedRevision = revisions.find(revision => revision.id === preferredRevision) || revisions[revisions.length - 1] || null;
+    sendButton.textContent = selectedRevision ? 'Preview revision' : 'Create preview';
+    const messageLabel = document.querySelector('label[for="message"]');
+    messageLabel.textContent = selectedRevision ? 'Describe a change' : 'Describe a part';
+    document.getElementById('message').placeholder = selectedRevision ? 'What would you like to change?' : 'Describe the part, its size, and what it needs to fit…';
     revisionSelect.value = selectedRevision ? selectedRevision.id : '';
-    preview(selectedRevision && selectedRevision.measurements);
+    activeSource = selectedRevision ? {kind: 'revision', project: project.id, revision: selectedRevision.id} : null;
+    const firstModel = revisions[0]?.features?.at(-1);
+    const featureName = firstModel?.label || firstModel?.name;
+    const designName = project.name && project.name !== 'Untitled design' ? project.name : (featureName || 'Untitled design').replace(/([a-z])([A-Z])/g, '$1 $2');
+    sourceName.textContent = selectedRevision ? `Revision ${revisions.indexOf(selectedRevision) + 1}` : 'Describe a part to create a model.';
+    if (workbenchTitle) workbenchTitle.textContent = selectedRevision ? designName : 'New design';
+    bookmark(project.id, selectedRevision?.id);
+    preview(selectedRevision && {...selectedRevision.measurements, preview: selectedRevision.preview || selectedRevision.measurements?.preview});
+    const hasDetails = selectedRevision?.features?.length || selectedRevision?.checks?.length || selectedRevision?.changed_features;
+    const details = revisionDetailsContent;
+    revisionDetails.classList.toggle('hidden', !hasDetails);
+    if (selectedRevision?.features?.length) {
+      for (const feature of selectedRevision.features) line(details, feature.label || feature.name, feature.type);
+    }
+    for (const item of selectedRevision?.checks || []) {
+      if (item.passed && Number.isFinite(item.measured_mm)) {
+        const label = item.scope === 'contributing_feature' ? item.name + ' · ' + item.feature_name : item.name;
+        line(details, label, formatMm(item.measured_mm) + ' (target ' + formatMm(item.target_mm) + ' ± ' + formatMm(item.tolerance_mm) + ')');
+      }
+    }
+    const changes = selectedRevision?.changed_features;
+    if (changes && !Array.isArray(changes)) {
+      for (const [label, names] of Object.entries(changes)) {
+        if (Array.isArray(names) && names.length) line(details, label, names.join(', '));
+      }
+    }
     downloadModel.classList.toggle('hidden', !selectedRevision);
     if (selectedRevision) downloadModel.href = `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/model`;
-    sliceRevisionButton.disabled = !canMake || !selectedRevision || !document.getElementById('profile').value;
-    revisionNotice.textContent = '';
+    sliceRevisionButton.disabled = !canMake || !activeSource || !document.getElementById('profile').value;
+    if (prepareSlice) prepareSlice.classList.toggle('hidden', !canMake || !activeSource);
+    if (prepareSlice) prepareSlice.disabled = !canMake || !activeSource || watchingRun;
+    revisionNotice.textContent = selectedRevision ? `Revision ${revisions.indexOf(selectedRevision) + 1} ready for review.` : '';
     projectsNode.querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.project === project.id));
   }
   async function refreshProjects() {
@@ -317,63 +662,157 @@
     }
     if (currentProject) projectsNode.querySelectorAll('button').forEach(button => button.classList.toggle('active', button.dataset.project === currentProject.id));
   }
-  async function loadProject(id) {
+  async function loadProject(id, revision = null) {
+    clearActive();
+    chooseMode('describe', false);
+    document.getElementById('designHistory').open = false;
+    const epoch = sourceEpoch;
     const project = await request(`/api/projects/${encodeURIComponent(id)}`);
-    renderProject(project);
+    if (epoch !== sourceEpoch) return;
+    renderProject(project, revision);
+    setWorking(true);
+    try {
+      const latest = await request(`/api/projects/${encodeURIComponent(id)}/runs/latest`);
+      if (epoch !== sourceEpoch || !latest) return;
+      if (['queued', 'working'].includes(latest.state)) await followRun(id, latest, epoch);
+      else if (['failed', 'interrupted', 'needs_input'].includes(latest.state)) assistantNotice.textContent = latest.message;
+    } finally {
+      if (epoch === sourceEpoch) setWorking(false);
+    }
   }
   document.getElementById('newProject').onclick = async () => {
     assistantNotice.textContent = '';
+    clearActive();
+    chooseMode('describe');
+    const epoch = sourceEpoch;
     try {
       const project = await request('/api/projects', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      if (epoch !== sourceEpoch) return;
       renderProject(project);
+      document.getElementById('designHistory').open = false;
       await refreshProjects();
       document.getElementById('message').focus();
     } catch (error) { assistantNotice.textContent = error.message; }
   };
   revisionSelect.onchange = () => {
-    if (currentProject) renderProject(currentProject, revisionSelect.value);
+    if (currentProject) {
+      sourceEpoch++;
+      selectedJob = null;
+      clearTimeout(refreshTimer);
+      document.getElementById('reviewCard').classList.add('hidden');
+      document.getElementById('evidenceCard').classList.add('hidden');
+      renderProject(currentProject, revisionSelect.value);
+    }
   };
+  async function followRun(projectId, run, epoch) {
+    const path = '/api/projects/' + encodeURIComponent(projectId);
+    while (epoch === sourceEpoch) {
+      if (!['queued', 'working'].includes(run.state)) {
+        const project = await request(path);
+        if (epoch !== sourceEpoch) return;
+        renderProject(project, run.revision_id || selectedRevision?.id);
+        const input = document.getElementById('message');
+        if (run.state === 'failed' && !input.value && run.message_input) input.value = run.message_input;
+        assistantNotice.textContent = run.state === 'ready' ? 'Revision ready for review.' : run.message;
+        if (run.state === 'ready' && window.matchMedia('(max-width: 800px)').matches) {
+          workbenchTitle.scrollIntoView({block: 'start'});
+        }
+        await refreshProjects();
+        return;
+      }
+      const phase = {planning: 'Planning the model', repairing: 'Revising the build', building: 'Building and inspecting the model'};
+      assistantNotice.textContent = run.state === 'queued' ? 'Waiting to start…' :
+        (phase[run.phase] || 'Working on the model') + (run.attempt ? ' · attempt ' + run.attempt : '');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (epoch !== sourceEpoch) return;
+      try {
+        run = await request(path + '/runs/' + encodeURIComponent(run.id));
+      } catch (error) {
+        if (epoch !== sourceEpoch) return;
+        if (!(error instanceof TypeError)) throw error;
+        assistantNotice.textContent = 'Connection lost. Reconnecting to this turn…';
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+    }
+  }
   messageForm.onsubmit = async event => {
     event.preventDefault();
-    if (!assistantConfigured) { assistantNotice.textContent = 'Configure an API key to use the design assistant.'; return; }
+    if (watchingRun || !assistantConfigured || !canMake) return;
     const input = document.getElementById('message');
     const message = input.value.trim();
     if (!message) return;
-    sendButton.disabled = true;
-    assistantNotice.textContent = 'Working on the design…';
+    const epoch = sourceEpoch;
+    setWorking(true);
+    assistantNotice.textContent = 'Sending your request…';
     try {
       if (!currentProject) {
-        currentProject = await request('/api/projects', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
-        await refreshProjects();
+        const created = await request('/api/projects', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+        if (epoch !== sourceEpoch) return;
+        currentProject = created;
+        bookmark(created.id, null);
       }
-      const project = await request(`/api/projects/${encodeURIComponent(currentProject.id)}/messages`, {
+      const projectId = currentProject.id;
+      const parentId = selectedRevision?.id || null;
+      const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([projectId, parentId, message])));
+      const key = 'enmesh.turn.' + Array.from(new Uint8Array(fingerprint), n => n.toString(16).padStart(2, '0')).join('');
+      const requestId = sessionStorage.getItem(key) || crypto.randomUUID();
+      sessionStorage.setItem(key, requestId);
+      if (epoch !== sourceEpoch) return;
+      const run = await request('/api/projects/' + encodeURIComponent(projectId) + '/runs', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({message, revision_id: selectedRevision ? selectedRevision.id : null})
+        body: JSON.stringify({request_id: requestId, message, revision_id: parentId})
       });
-      input.value = '';
-      renderProject(project);
+      sessionStorage.removeItem(key);
+      if (epoch !== sourceEpoch) return;
+      if (input.value.trim() === message) input.value = '';
+      const bubble = paragraph(messagesNode, message, 'message user');
+      bubble.scrollIntoView({block: 'nearest'});
+      selectedJob = null;
+      clearTimeout(refreshTimer);
+      document.getElementById('reviewCard').classList.add('hidden');
+      document.getElementById('evidenceCard').classList.add('hidden');
       await refreshProjects();
-    } catch (error) { assistantNotice.textContent = error.message; }
-    finally { sendButton.disabled = !canMake || !assistantConfigured; }
+      await followRun(projectId, run, epoch);
+    } catch (error) {
+      if (epoch === sourceEpoch) assistantNotice.textContent = error.message;
+    } finally {
+      if (epoch === sourceEpoch) setWorking(false);
+    }
   };
   sliceRevisionButton.onclick = async () => {
-    if (!currentProject || !selectedRevision) return;
+    if (!activeSource || !document.getElementById('profile').value) return;
     sliceRevisionButton.disabled = true;
     revisionNotice.textContent = 'Queuing slice…';
+    const epoch = sourceEpoch;
     try {
-      const job = await request(`/api/projects/${encodeURIComponent(currentProject.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/slice`, {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({profile_id: document.getElementById('profile').value})
-      });
+      const profile = document.getElementById('profile').value;
+      const job = activeSource.kind === 'revision'
+        ? await request(`/api/projects/${encodeURIComponent(activeSource.project)}/revisions/${encodeURIComponent(activeSource.revision)}/slice`, {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({profile_id: profile})
+          })
+        : await request('/api/jobs', {
+            method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(importedFile.name), 'X-Profile-Id': profile}, body: importedFile
+          });
+      if (epoch !== sourceEpoch) return;
       selectedJob = job.id;
-      revisionNotice.textContent = 'Slice queued. The job review will update below.';
+      revisionNotice.textContent = 'Slice queued.';
       await refresh();
-      document.getElementById('reviewCard').scrollIntoView({behavior: 'smooth', block: 'start'});
-    } catch (error) { revisionNotice.textContent = error.message; }
-    finally { sliceRevisionButton.disabled = !canMake; }
+      if (epoch === sourceEpoch && selectedJob === job.id) document.getElementById('reviewCard').scrollIntoView({block: 'nearest'});
+    } catch (error) {
+      if (epoch === sourceEpoch) revisionNotice.textContent = error.message;
+    } finally {
+      if (epoch === sourceEpoch) sliceRevisionButton.disabled = !canMake || !activeSource || !document.getElementById('profile').value;
+    }
   };
   function renderJob(job) {
     selectedJob = job.id;
+    if (sliceSetup) sliceSetup.classList.add('hidden');
+    messageForm.classList.add('hidden');
+    if (prepareSlice) prepareSlice.classList.add('hidden');
+    document.getElementById('assistantCard').classList.add('hidden');
+    document.getElementById('importCard').classList.add('hidden');
+    document.getElementById('reviewCard').classList.remove('hidden');
+    document.getElementById('evidenceCard').classList.remove('hidden');
     if (job.status === 'ready') noticeNode.textContent = '';
     reviewNode.replaceChildren();
     evidenceNode.replaceChildren();
@@ -385,6 +824,14 @@
     status.textContent = job.status.replace('_', ' ');
     title.append(status);
     reviewNode.append(title);
+    if (activeSource) {
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'secondary';
+      back.textContent = 'Back to design';
+      back.onclick = returnToDesign;
+      reviewNode.append(back);
+    }
     line(reviewNode, 'Profile', job.profile_name);
     line(reviewNode, 'Created', new Date(job.created_at).toLocaleString());
     if (job.error) paragraph(reviewNode, job.error, 'finding');
@@ -412,6 +859,8 @@
       line(evidenceNode, 'G-code size', artifact.size == null ? null : artifact.size + ' bytes');
       const input = review.source || {};
       line(evidenceNode, 'Source SHA-256', input.sha256);
+      if (job.source_revision) line(evidenceNode, 'Revision', job.source_revision.revision_id);
+      if (review.mesh) line(evidenceNode, 'Mesh SHA-256', review.mesh.sha256);
       const temperatures = details.temperatures || {};
       if (Array.isArray(temperatures)) temperatures.forEach(item => line(evidenceNode, item.command + ' · line ' + item.line, item.celsius + ' °C'));
       if (tools.length) {
@@ -446,12 +895,23 @@
         button.dataset.job = job.id;
         button.textContent = job.source_name;
         const small = document.createElement('small');
-        small.textContent = job.status.replace('_', ' ');
+        small.textContent = [job.status.replace('_', ' '), job.created_at && new Date(job.created_at).toLocaleString()].filter(Boolean).join(' · ');
         button.append(small);
-        button.onclick = () => renderJob(job);
+        button.onclick = () => {
+          clearActive();
+          chooseMode('history');
+          workbenchTitle.textContent = 'Saved job';
+          sourceName.textContent = job.source_name;
+          renderJob(job);
+          document.getElementById('reviewCard').scrollIntoView({block: 'start'});
+          document.getElementById('jobHistory').open = false;
+        };
         jobsNode.append(button);
       }
-      if (jobs.length) renderJob(jobs.find(job => job.id === selectedJob) || jobs[0]);
+      if (selectedJob) {
+        const activeJob = jobs.find(job => job.id === selectedJob);
+        if (activeJob) renderJob(activeJob);
+      }
     } catch (error) { noticeNode.textContent = error.message; }
   }
   form.onsubmit = async event => {
@@ -460,18 +920,39 @@
     const file = document.getElementById('model').files[0];
     if (!file || !file.name.toLowerCase().endsWith('.fcstd')) { noticeNode.textContent = 'Choose a FreeCAD .FCStd file.'; return; }
     if (file.size > 32 * 1024 * 1024) { noticeNode.textContent = 'The model exceeds 32 MiB.'; return; }
-    const button = document.getElementById('sliceButton');
+    const button = document.getElementById('previewImport');
     button.disabled = true;
+    const epoch = ++sourceEpoch;
     try {
-      const job = await request('/api/jobs', {
-        method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Profile-Id': document.getElementById('profile').value}, body: file
+      const result = await request('/api/models/preview', {
+        method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name)}, body: file
       });
-      selectedJob = job.id;
-      form.reset();
-      noticeNode.textContent = 'Slice queued.';
-      await refresh();
+      if (epoch !== sourceEpoch) return;
+      importedFile = file;
+      activeSource = {kind: 'import', sha256: result.source_sha256};
+      currentProject = null;
+      selectedRevision = null;
+      selectedJob = null;
+      revisionSelect.replaceChildren(new Option('Imported model', ''));
+      revisionSelect.disabled = true;
+      sourceName.textContent = 'Import · ' + file.name;
+      workbenchTitle.textContent = file.name;
+      preview({...result.measurements, preview: result.preview});
+      sliceRevisionButton.disabled = !canMake || !document.getElementById('profile').value;
+      if (prepareSlice) prepareSlice.classList.toggle('hidden', !canMake);
+      if (prepareSlice) prepareSlice.disabled = !canMake;
+      downloadModel.classList.add('hidden');
+      reviewNode.replaceChildren();
+      evidenceNode.replaceChildren();
+      document.getElementById('reviewCard').classList.add('hidden');
+      document.getElementById('evidenceCard').classList.add('hidden');
+      noticeNode.textContent = 'Review the model, then slice it.';
     } catch (error) { noticeNode.textContent = error.message; }
     finally { button.disabled = !canMake; }
+  };
+  document.getElementById('model').onchange = () => {
+    clearActive();
+    sourceName.textContent = 'Preview the selected model before slicing.';
   };
   signOut.onclick = async () => {
     signOut.disabled = true;
@@ -498,6 +979,8 @@
       canMake = session.role === 'maker';
       document.getElementById('sessionRole').textContent = canMake ? 'Maker access' : 'Viewer access';
       document.querySelectorAll('.maker-only').forEach(node => node.classList.toggle('hidden', !canMake));
+      prepareSlice.classList.add('hidden');
+      preview(null);
       document.body.classList.remove('access-pending');
       signOut.classList.toggle('hidden', !session.oidc);
     } catch (error) {
@@ -520,9 +1003,12 @@
     try {
       const assistant = await request('/api/assistant');
       assistantConfigured = Boolean(assistant.configured);
-      document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : 'API key needed';
+      document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : (assistant.message || 'Assistant setup required');
       sendButton.disabled = !canMake || !assistantConfigured;
+      const initialEpoch = sourceEpoch;
       await refreshProjects();
+      const saved = new URLSearchParams(window.location.search);
+      if (saved.has('design') && initialEpoch === sourceEpoch) await loadProject(saved.get('design'), saved.get('rev'));
     } catch (error) {
       document.getElementById('assistantState').textContent = 'Unavailable';
       sendButton.disabled = true;
