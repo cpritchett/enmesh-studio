@@ -1,0 +1,19 @@
+"""Load the Enmesh bridge once when FreeCAD starts its browser GUI."""
+
+import os
+from pathlib import Path
+import runpy
+
+import FreeCAD as App
+import FreeCADGui as Gui
+
+if os.environ.get("ENMESH_DESKTOP_EXCHANGE"):
+    if not getattr(App, "_enmesh_desktop_gui_started", False):
+        path = Path(App.getUserAppDataDir()) / "Mod" / "EnmeshDesktop" / "InitGui.py"
+        runpy.run_path(str(path))
+    state = App._enmesh_desktop_gui_state
+    timer = state["timer"]
+    timer.stop()
+    timer.setParent(Gui.getMainWindow())
+    timer.start(1500)
+    state["bridge"].scan_requests()
