@@ -62,6 +62,20 @@ Configure the proxy to preserve the browser Host and Origin headers.
 If OIDC is disabled, the proxy must authenticate every user before it forwards a request. Enmesh grants the maker role to every accepted request in that mode. The trusted proxy address alone does not authenticate a user.
 The `/health` endpoint returns a status for monitoring.
 
+## Edit a revision in the FreeCAD desktop
+
+Select a revision and choose **Open in FreeCAD**. The desktop opens an editable copy. Use FreeCAD’s normal **Save** command after editing. Enmesh checks the model and adds a child revision to the same project. Return to Enmesh to review the new geometry, continue the conversation, or prepare a slice.
+
+The optional integration connects one maker account to one private desktop. Protect the desktop URL with access rules for that same account. Enmesh and the companion need a shared directory separate from project storage. Both processes must use the same file owner. Only the exchange directory needs to be shared.
+
+| Environment variable | Where to set it | Value |
+| --- | --- | --- |
+| `ENMESH_DESKTOP_EXCHANGE` | Both processes | Absolute path to the shared directory as seen by each process. |
+| `ENMESH_DESKTOP_URL` | Enmesh | HTTPS origin of the browser desktop. |
+| `ENMESH_DESKTOP_SUBJECT` | Enmesh with OIDC | The enrolled maker’s verified OIDC `sub` claim for the Enmesh client. |
+
+The local loopback server uses a local identity. A reverse-proxy deployment requires OIDC for desktop editing. Install the companion in the desktop’s FreeCAD profile and restart FreeCAD. [Desktop setup](desktop/README.md)
+
 ## OIDC sign-in and roles
 
 OpenID Connect (OIDC) lets a trusted identity provider sign users in. Configure these settings on the server for an HTTPS deployment. Keep the client secret in a file outside the repository. Register `https://studio.example.com/auth/callback` as the exact callback URL with the provider. Replace the example origin with the address that users open.

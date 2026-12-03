@@ -72,7 +72,7 @@
     .measurement-list .pair:last-child { border-right: 0; }
     .measurement-list .pair span:last-child { text-align: left; font-size: 20px; font-weight: 600; }
     .preview-footer .field { display: inline-flex; margin: 10px 10px 0 0; }
-    .preview-footer > a.secondary { margin-top: 10px; vertical-align: top; }
+    .preview-footer > a.secondary, #openDesktop { margin-top: 10px; vertical-align: top; }
     .card { min-width: 0; }
     #assistantCard, #importCard, #sliceSetup, #reviewCard { grid-column: 2; grid-row: 2; border-left: 1px solid #d5dde8; padding: 16px 22px; }
     .design-grid > .source-tabs { grid-column: 2; grid-row: 1; align-self: start; align-items: center; border-left: 1px solid #d5dde8; padding: 12px 22px 0; margin: 0; }
@@ -118,7 +118,7 @@
     #revisionDetails { margin-top: 12px; font-size: 13px; }
     #revisionDetails summary { cursor: pointer; color: #536477; padding: 8px 0; }
     #reviewCard .cardbody { padding: 16px 0; }
-    #revisionNotice, #sliceNotice:not(:empty), #assistantNotice, #notice { color: #7c4914; font-size: 13px; margin-top: 10px; }
+    #desktopNotice:not(:empty), #revisionNotice, #sliceNotice:not(:empty), #assistantNotice, #notice { color: #7c4914; font-size: 13px; margin-top: 10px; }
     .hidden, [hidden] { display: none !important; }
     .access-pending .maker-only { display: none !important; }
     .access-pending #prepareSlice { display: none !important; }
@@ -215,7 +215,7 @@
             <div class="view-toolbar"><strong>Model view</strong><label class="select-wrap"><span class="sr">View angle</span><select id="viewAngle" aria-label="View angle"><option value="review" hidden>Reviewed views</option><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label></div>
             <div id="geometry"><div class="preview-empty muted">A preview appears after you create or import a model.</div></div>
           </div>
-          <div class="preview-footer"><div id="measurements"></div><div class="field"><label class="sr" for="revision">Revision</label><span class="select-wrap"><select id="revision" aria-label="Revision" disabled><option>No revision yet</option></select></span></div><a id="downloadModel" class="secondary hidden">Download FreeCAD model</a><button type="button" id="saveManyfold" class="secondary hidden" disabled>Save to Manyfold</button><a id="manyfoldModel" class="hidden" target="_blank" rel="noopener noreferrer">Open in Manyfold</a><details id="revisionDetails"><summary>Model details</summary><div id="revisionDetailsContent"></div></details><div id="revisionNotice" role="status" aria-live="polite"></div><div id="sliceNotice" role="status"></div></div>
+          <div class="preview-footer"><div id="measurements"></div><div class="field"><label class="sr" for="revision">Revision</label><span class="select-wrap"><select id="revision" aria-label="Revision" disabled><option>No revision yet</option></select></span></div><button type="button" id="openDesktop" class="secondary hidden">Open in FreeCAD ↗</button><a id="downloadModel" class="secondary hidden">Download FreeCAD model</a><button type="button" id="saveManyfold" class="secondary hidden" disabled>Save to Manyfold</button><a id="manyfoldModel" class="hidden" target="_blank" rel="noopener noreferrer">Open in Manyfold</a><details id="revisionDetails"><summary>Model details</summary><div id="revisionDetailsContent"></div></details><div id="revisionNotice" role="status" aria-live="polite"></div><a id="desktopContinue" class="secondary hidden" target="_blank" rel="noopener noreferrer">Continue to FreeCAD</a><div id="desktopNotice" role="status" aria-live="polite"></div><div id="sliceNotice" role="status"></div></div>
         </div>
       </section>
       <section class="card" id="assistantCard" aria-labelledby="assistantHeading">
@@ -280,6 +280,81 @@
     document.getElementById('designHistory').open = false;
     document.getElementById('jobHistory').open = false;
   }
+  const openDesktop = document.getElementById('openDesktop');
+  const desktopNotice = document.getElementById('desktopNotice');
+  const desktopContinue = document.getElementById('desktopContinue');
+  let desktopUrl = null;
+  let checkingDesktop = false;
+  let desktopEdit = null;
+  const editStorageKey = 'enmesh.desktop-edit.v1';
+  function rememberDesktop(edit) {
+    desktopEdit = edit;
+    try {
+      if (edit) sessionStorage.setItem(editStorageKey, JSON.stringify(edit));
+      else sessionStorage.removeItem(editStorageKey);
+    } catch (_) { /* The current tab still tracks the edit if storage is unavailable. */ }
+  }
+  function onEditedRevision(edit) {
+    return activeSource?.kind === 'revision' && activeSource.project === edit.project &&
+      activeSource.revision === edit.last;
+  }
+  async function checkDesktop() {
+    const edit = desktopEdit;
+    if (!desktopUrl || checkingDesktop || !edit || !onEditedRevision(edit) || watchingRun) return;
+    checkingDesktop = true;
+    try {
+      const state = await request('/api/desktop-sessions/' + encodeURIComponent(edit.id));
+      if (edit !== desktopEdit || !onEditedRevision(edit)) return;
+      if (state.revision_id && state.revision_id !== edit.last) {
+        const project = await request('/api/projects/' + encodeURIComponent(edit.project));
+        if (edit !== desktopEdit || !onEditedRevision(edit) || watchingRun) return;
+        sourceEpoch++;
+        clearSelectedJob();
+        document.getElementById('reviewCard').classList.add('hidden');
+        document.getElementById('evidenceCard').classList.add('hidden');
+        renderProject(project, state.revision_id);
+        edit.last = state.revision_id;
+        rememberDesktop(edit);
+      }
+      if (['conflict','error','expired','closed'].includes(state.state)) {
+        desktopNotice.textContent = state.message || 'Desktop edit closed.';
+        if (state.state !== 'error') rememberDesktop(null);
+      } else {
+        desktopNotice.textContent = state.revision_id ? 'Saved from FreeCAD.' : 'Working copy ready. Save in FreeCAD to add a revision here.';
+      }
+    } catch (error) {
+      if (edit === desktopEdit && onEditedRevision(edit)) desktopNotice.textContent = error.message;
+      if (error.status === 404 || error.status === 403) rememberDesktop(null);
+    } finally { checkingDesktop = false; }
+  }
+  openDesktop.onclick = async () => {
+    if (!desktopUrl || !selectedRevision || !currentProject) return;
+    const project = currentProject.id, base = selectedRevision.id;
+    desktopContinue.classList.add('hidden');
+    const tab = window.open('about:blank', '_blank');
+    if (tab) tab.opener = null;
+    openDesktop.disabled = true;
+    desktopNotice.textContent = 'Opening working copy…';
+    try {
+      const state = await request('/api/projects/' + project + '/revisions/' + base + '/desktop',
+        {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      rememberDesktop({id:state.id,project,base,last:base});
+      if (tab && !tab.closed) {
+        tab.location.replace(desktopUrl);
+        desktopNotice.textContent = 'Working copy ready. Save in FreeCAD to add a revision here.';
+      } else {
+        desktopContinue.href = desktopUrl;
+        desktopContinue.classList.remove('hidden');
+        desktopNotice.textContent = 'Your working copy is ready.';
+      }
+    } catch (error) {
+      if (tab && !tab.closed) tab.close();
+      desktopNotice.textContent = error.message;
+    } finally { openDesktop.disabled = false; }
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDesktop(); });
+  window.addEventListener('focus', checkDesktop);
+  window.setInterval(() => { if (!document.hidden) checkDesktop(); }, 2500);
   let canMake = false;
   let currentProject = null;
   let selectedRevision = null;
@@ -430,6 +505,9 @@
     document.getElementById('evidenceCard').classList.add('hidden');
     sliceRevisionButton.disabled = true;
     downloadModel.classList.add('hidden');
+    openDesktop.classList.add('hidden');
+    desktopNotice.replaceChildren();
+    desktopContinue.classList.add('hidden');
   }
 
   async function request(path, options) {
@@ -442,7 +520,11 @@
       }
     }
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'The request failed');
+    if (!response.ok) {
+      const error = new Error(data.error || 'The request failed');
+      error.status = response.status;
+      throw error;
+    }
     return data;
   }
   function paragraph(parent, text, className) {
@@ -707,10 +789,11 @@
     const designName = project.name && project.name !== 'Untitled design' ? project.name : (featureName || 'Untitled design').replace(/([a-z])([A-Z])/g, '$1 $2');
     sourceName.textContent = selectedRevision ? `Revision ${revisions.indexOf(selectedRevision) + 1}` : 'Describe a part to create a model.';
     if (workbenchTitle) workbenchTitle.textContent = selectedRevision ? designName : 'New design';
+    if (selectedRevision?.origin === 'desktop') sourceName.textContent += ' · FreeCAD edit';
     bookmark(project.id, selectedRevision?.id);
     preview(selectedRevision && {...selectedRevision.measurements, preview: selectedRevision.preview || selectedRevision.measurements?.preview},
       selectedRevision?.visual_review_sha256 ? `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/visual-review` : null);
-    const hasDetails = selectedRevision?.features?.length || selectedRevision?.checks?.length || selectedRevision?.changed_features;
+    const hasDetails = (desktopUrl && selectedRevision) || selectedRevision?.features?.length || selectedRevision?.checks?.length || selectedRevision?.changed_features;
     const details = revisionDetailsContent;
     revisionDetails.classList.toggle('hidden', !hasDetails);
     if (selectedRevision?.features?.length) {
@@ -728,6 +811,9 @@
         if (Array.isArray(names) && names.length) line(details, label, names.join(', '));
       }
     }
+    openDesktop.classList.toggle('hidden', !desktopUrl || !selectedRevision);
+    desktopNotice.replaceChildren();
+    desktopContinue.classList.add('hidden');
     downloadModel.classList.toggle('hidden', !selectedRevision);
     if (selectedRevision) downloadModel.href = `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/model`;
     sliceRevisionButton.disabled = !canMake || !activeSource || !document.getElementById('profile').value;
@@ -1064,6 +1150,9 @@
       if (prepareSlice) prepareSlice.classList.toggle('hidden', !canMake);
       if (prepareSlice) prepareSlice.disabled = !canMake;
       downloadModel.classList.add('hidden');
+      openDesktop.classList.add('hidden');
+      desktopNotice.replaceChildren();
+      desktopContinue.classList.add('hidden');
       reviewNode.replaceChildren();
       evidenceNode.replaceChildren();
       document.getElementById('reviewCard').classList.add('hidden');
@@ -1133,6 +1222,11 @@
     try {
       const session = await request('/api/session');
       canMake = session.role === 'maker';
+      desktopUrl = canMake ? session.desktop || null : null;
+      if (desktopUrl) {
+        revisionDetails.append(downloadModel);
+        try { desktopEdit = JSON.parse(sessionStorage.getItem(editStorageKey)); } catch (_) {}
+      }
       manyfoldConfigured = session.manyfold === true;
       saveManyfold.classList.toggle('hidden', !canMake || !manyfoldConfigured);
       document.getElementById('sessionRole').textContent = canMake ? 'Maker access' : 'Viewer access';

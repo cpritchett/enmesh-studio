@@ -35,6 +35,7 @@ with sync_playwright() as playwright:
     slice_calls = []
     slice_status = 'queued'
     session_role = ['maker']
+    desktop_status = {'id': 'edit', 'state': 'open', 'revision_id': None}
     cad_backend = ['local']
     new_rev = {'id': 'three', 'measurements': {'width_mm': 15, 'depth_mm': 10, 'height_mm': 5},
                'preview': {'points': [[0,0,0],[15,0,0],[0,10,0]], 'faces': [[0,1,2]]},
@@ -52,7 +53,7 @@ with sync_playwright() as playwright:
                       'source_revision': {'revision_id': 'changed'},
                       'review': {'source': {'sha256': 'b' * 64},
                                  'artifact': {'sha256': 'c' * 64, 'size': 100}, 'review': {}}}
-        data = {'session': {'role': session_role[0], 'oidc': True},
+        data = {'session': {'role': session_role[0], 'oidc': True, 'desktop': 'https://desktop.example'},
                 'profiles': [{'id': 'sample', 'name': 'Sample profile'},
                              {'id': 'long', 'name': 'A long profile name for narrow screens'}],
                 'assistant': {'configured': True}, 'projects': [{'id': key, 'name': key} for key in projects],
@@ -63,6 +64,9 @@ with sync_playwright() as playwright:
             if route.request.method == 'POST':
                 cad_backend[0] = route.request.post_data_json['backend']
             route.fulfill(json={'backend': cad_backend[0], 'hosted_configured': True})
+            return
+        if path == 'projects/cup/revisions/two/desktop' or path == 'desktop-sessions/edit':
+            route.fulfill(json=desktop_status)
             return
         parts = path.split('/')
         if path == 'projects' and route.request.method == 'POST':
@@ -305,6 +309,22 @@ with sync_playwright() as playwright:
     assert narrow.locator('#viewAngle').evaluate('(el) => parseFloat(getComputedStyle(el).paddingRight) >= 32')
     assert narrow.locator('#profile').evaluate('(el) => parseFloat(getComputedStyle(el).paddingRight) >= 32')
     narrow.close()
+    manual = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True)
+    manual.route('**/api/**', respond)
+    manual.add_init_script('window.open = () => null')
+    manual.goto(f'http://127.0.0.1:{server.server_port}/index.html?design=cup&rev=two')
+    manual.get_by_role('button', name='Open in FreeCAD').click()
+    expect(manual.get_by_role('link', name='Continue to FreeCAD')).to_have_attribute(
+        'href', 'https://desktop.example')
+    projects['cup']['revisions'].append({**new_rev, 'id': 'edited', 'origin': 'desktop', 'parent_id': 'two'})
+    desktop_status.update(state='saved', revision_id='edited')
+    expect(manual.locator('#revision')).to_have_value('edited', timeout=10000)
+    expect(manual.locator('#sourceName')).to_contain_text('FreeCAD edit')
+    manual.locator('#revision').select_option('two')
+    manual.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(manual.locator('#sourceName')).to_have_text('Revision 1')
+    manual.close()
+
     session_role[0] = 'viewer'
     viewer = browser.new_page(viewport={'width': 1024, 'height': 768})
     viewer.route('**/api/**', respond)
