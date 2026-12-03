@@ -18,31 +18,34 @@ DesktopBridge = _module.DesktopBridge
 
 _exchange = os.environ.get("ENMESH_DESKTOP_EXCHANGE")
 if _exchange:
-    def _notify(message, error=False):
-        window = Gui.getMainWindow()
+    def _notify(message, error=False, gui=Gui, widgets=QtWidgets, core=QtCore):
+        window = gui.getMainWindow()
         if window is None:
             print("Enmesh desktop: " + message)
             return
         window.statusBar().showMessage(message, 30000 if error else 10000)
         if error:
-            dialog = QtWidgets.QMessageBox(window)
+            dialog = widgets.QMessageBox(window)
             dialog.setWindowTitle("Enmesh Studio")
             dialog.setText(message)
-            dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            dialog.setAttribute(core.Qt.WA_DeleteOnClose)
             dialog.show()
 
     _bridge = DesktopBridge(
         Path(_exchange), Path(App.getUserAppDataDir()) / "EnmeshDesktop" / "working",
-        lambda path: App.openDocument(str(path)), _notify)
+        lambda path, app=App: app.openDocument(str(path)), _notify)
 
     class _SaveObserver:
+        def __init__(self, bridge):
+            self.bridge = bridge
+
         def slotFinishSaveDocument(self, document, filename):
-            _bridge.saved(document, filename)
+            self.bridge.saved(document, filename)
 
         def slotDeletedDocument(self, document):
-            _bridge.closed(document)
+            self.bridge.closed(document)
 
-    _observer = _SaveObserver()
+    _observer = _SaveObserver(_bridge)
     App.addDocumentObserver(_observer)
     _timer = QtCore.QTimer()
     _timer.timeout.connect(_bridge.scan_requests)

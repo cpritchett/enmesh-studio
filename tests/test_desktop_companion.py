@@ -194,3 +194,43 @@ class DesktopCompanionTests(unittest.TestCase):
             self.assertEqual(archive.namelist(), ["Document.xml", "UnexpectedEntry"])
         with ZipFile(source) as archive:
             self.assertIn("GuiDocument.xml", archive.namelist())
+
+class FreeCADLoaderScopeTests(unittest.TestCase):
+    def test_save_observer_keeps_its_bridge_when_freecad_uses_function_locals(self):
+        """FreeCAD executes InitGui inside a loader function, then drops its locals."""
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        source = Path(__file__).resolve().parents[1] / "desktop/EnmeshDesktop/InitGui.py"
+        observer = []
+        app = SimpleNamespace(getUserAppDataDir=lambda: self.tempdir.name,
+                              addDocumentObserver=observer.append, openDocument=Mock())
+        gui = SimpleNamespace(getMainWindow=lambda: None)
+
+        class Timer:
+            def __init__(self):
+                self.timeout = SimpleNamespace(connect=lambda callback: None)
+
+            def start(self, interval):
+                pass
+
+        qt_core = SimpleNamespace(QTimer=Timer)
+        qt_widgets = SimpleNamespace()
+        with TemporaryDirectory() as directory:
+            self.tempdir = SimpleNamespace(name=directory)
+            modules = {"FreeCAD": app, "FreeCADGui": gui,
+                       "PySide": SimpleNamespace(QtCore=qt_core, QtWidgets=qt_widgets)}
+            with patch.dict(sys.modules, modules), patch.dict("os.environ", {"ENMESH_DESKTOP_EXCHANGE": directory}):
+                def freecad_load():
+                    exec(compile(source.read_text(), str(source), "exec"))
+                freecad_load()
+                bridge = app._enmesh_desktop_gui_state["bridge"]
+                with patch.object(bridge, "saved") as saved:
+                    document = object()
+                    observer[0].slotFinishSaveDocument(document, "working.FCStd")
+                    saved.assert_called_once_with(document, "working.FCStd")
+                with patch.object(bridge, "closed") as closed:
+                    observer[0].slotDeletedDocument(document)
+                    closed.assert_called_once_with(document)
+                bridge.open_document(Path("/tmp/edit.FCStd"))
+                app.openDocument.assert_called_once_with("/tmp/edit.FCStd")
