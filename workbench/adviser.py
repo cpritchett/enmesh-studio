@@ -155,7 +155,9 @@ objects. The probe reports their nearest points and gap on failure. Use shared d
 for contact positions and leave material inside both parts. Do not assume consecutive parts in
 a list necessarily touch. Use clear consistent variable names; collect objects directly rather than reconstructing names. Keep the tree compact.
 For a revision, use doc.getObject(internal_name) to retrieve existing native features. Variables
-from earlier programs do not exist in this turn. Change a dimension or placement in place,
+from earlier programs do not exist in this turn. To resize a section made by loft_round,
+get its Sketcher::SketchObject by name and call set_round_section_radius(sketch, radius_mm).
+This edits the original circle. Do not delete sketch geometry or add constraints for this edit. Change a dimension or placement in place,
 keeping its attached end in contact. Existing Booleans automatically recompute. Do not recreate
 the existing tree for an edit to a single feature. Let the worker perform the final solid checks. For envelopes, use Shape.optimalBoundingBox(False, False) after recompute. Link operands through Base/Tool instead of copying computed Shape. A generic
 Part::Feature or PartDesign::Feature with a copied Shape is a frozen solid and will be
@@ -491,7 +493,7 @@ def _repair_feedback(error, report):
 
 def _worker_program(program):
     """Ship the native sketch helpers with the design so existing workers can execute it."""
-    if not re.search(r"\b(?:loft_round|loft_polygon|extrude_polygon|require_joint|fuse_parts)\s*\(", program):
+    if not re.search(r"\b(?:loft_round|loft_polygon|extrude_polygon|require_joint|fuse_parts|set_round_section_radius)\s*\(", program):
         return program
     prelude = MODELING_PRELUDE.rstrip() + "\n\n# Generated design\n"
     return program if program.startswith(prelude) else prelude + program

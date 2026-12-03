@@ -141,6 +141,19 @@ def extrude_polygon(name, plane, points, depth_mm, offset_mm=0):
     return body
 
 
+def set_round_section_radius(sketch, radius_mm):
+    """Resize the one free circle in a round loft section."""
+    if not math.isfinite(radius_mm) or radius_mm <= 0:
+        raise ValueError("Section radius must be finite and positive")
+    if sketch.TypeId != "Sketcher::SketchObject" or sketch.GeometryCount != 1 or sketch.ConstraintCount:
+        raise ValueError("Select a round loft sketch with one unconstrained circle")
+    circle = sketch.Geometry[0]
+    if not isinstance(circle, Part.Circle):
+        raise ValueError("Select a circular loft section")
+    circle.Radius = radius_mm
+    sketch.Geometry = [circle]
+
+
 def fuse_parts(name, objects):
     """Join native features as a group. Their order does not imply adjacency."""
     objects = list(objects)
