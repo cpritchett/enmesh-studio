@@ -31,7 +31,7 @@ If a maker requests a new feature, retain the useful parent sketches, constraint
 | Project store | Validated files, observations, and the original turn and parent IDs | Publish one immutable revision. Record the parent and source digests, private edit program and digest, runtime identity, changed features, measurements, and preview/mesh digests. |
 | Browser and slice worker | Published revision ID, selected profile, verified artifacts | Show the measured model. Bind the slice to its FCStd digest, the mesh derived from that document, and the profile snapshot. |
 
-The provider receives only the conversation and the modeling context needed for that turn. For edits, this can include earlier generated code and selected feature parameters. Disclose this before enabling the assistant. Keep FCStd binaries, credentials, machine profiles, unrelated projects, and raw runtime logs local. Use the existing access rules for project data.
+The provider receives only the conversation and the modeling context needed for that turn. For edits, this can include earlier generated code and selected feature parameters. The visual reviewer receives rendered images of the candidate and, when available, the selected parent. The planner can also receive the selected parent image and rejected candidate views during repair. Disclose this before enabling the assistant. Keep FCStd binaries, credentials, machine profiles, unrelated projects, and raw runtime logs local. Use the existing access rules for project data.
 
 ### Geometry and repair
 
@@ -104,3 +104,22 @@ Do not change source, instructions, builders, fixtures, or worker policy to fit 
 ## Reuse and distribution
 
 Reuse the project store, profile snapshots, authorization, active-source UI, and existing FreeCAD export and Orca review logic where their contracts still hold. The FreeCAD runtime supplies native modeling operations. Keep inherited export attribution intact. Before copying any external worker, agent, or modeling code, record its source revision, license and required notices. Review binary redistribution separately if an image bundles CAD or slicer binaries. [FreeCAD project](https://github.com/FreeCAD/FreeCAD) · [Existing third-party notices](../THIRD_PARTY_NOTICES.md)
+
+
+## Review the shape
+
+For a new design, the assistant considers two ways to build the shape. If the first composition reads as another subject, the planner can use the alternate composition. The assistant records the accepted design brief with each new revision. The brief describes the use, proportions, and features that identify the part. The next edit starts with the brief from the selected revision. Earlier revisions without a brief still support edits.
+
+After FreeCAD passes its geometry and dimension checks, Enmesh renders side, end, and opposing three-quarter views of the actual shape in one color. The configured model identifies the candidate from the views alone. A separate review compares that observation and the views with the conversation. For a revision, the reviewer can also compare the selected parent image. If the shape misses the request, the planner receives the observation and can try again within the repair limit. If a turn encounters both CAD and visual failures, it can use a fourth attempt within the original time limit. If review fails, Enmesh leaves the last accepted revision available.
+
+The workspace shows the same image the reviewer accepted. Use the view selector to inspect the model from another angle. The visual review judges appearance. The CAD worker supplies the measurements.
+
+### Design references
+
+The text2scad generator pairs a small modeling library with guidance on where features attach. Enmesh supplies native FreeCAD helpers and can measure whether two intended neighbors intersect. [text2scad generator instructions](https://github.com/JGalego/text2scad/blob/cfbc55fae9d9e9d98babfbda46b3c4901090d83b/server/src/lib/systemPrompt.js)
+
+The cad-agent project separates generation from critique and lets the generator inspect geometry. Its repair instructions preserve good parts of a previous draft. Enmesh distinguishes a local correction from a new composition. For a local correction, it replays the working source and applies the edit to named features. [cad-agent prompts](https://github.com/philinhphan/cad-agent/blob/2e5c41a5fe9a47855ccfda04006b47ec51ed0caf/src/cad_gen/agents/prompts.py)
+
+The CADGenBench baseline returns a render and solid measurements after export. Enmesh uses both kinds of evidence and asks a separate reviewer to identify the shape before it sees the brief. [CADGenBench baseline](https://github.com/huggingface/cadgenbench/blob/33304cf771fc5639144b1df9611e347251052cf8/src/cadgenbench/baseline/prompt.py)
+
+BlenderAlchemy compares candidate renders with an earlier visual state during editing. Its experiments concern Blender graphics. Enmesh keeps the uploaded or accepted FreeCAD parent intact and uses its image as a comparison for revisions. [BlenderAlchemy, ECCV 2024](https://www.ecva.net/papers/eccv_2024/papers_ECCV/papers/12578.pdf)

@@ -59,6 +59,7 @@
     .view-toolbar strong::before { content: ""; display: inline-block; width: 6px; height: 6px; background: #2953ac; border-radius: 50%; margin-right: 7px; vertical-align: middle; }
     #geometry { position: relative; width: 100%; z-index: 0; }
     .preview { width: min(92%, 670px); max-height: 520px; display: block; margin: auto; filter: drop-shadow(0 14px 18px #5165792a); }
+    .visual-review { width: min(96%, 900px); max-height: 520px; display: block; margin: auto; object-fit: contain; }
     .preview text { fill: #314860; font: 13px "Instrument Sans", sans-serif; }
     .preview .dimension { stroke: #5d768f; stroke-width: 1.5; }
     .preview .part { fill: #bc8b47; stroke: #926e38; stroke-width: 1.2; }
@@ -211,7 +212,7 @@
         <div class="cardbody">
           <div id="previewStatus" role="status"></div>
           <div class="preview-top">
-            <div class="view-toolbar"><strong>Model view</strong><label class="select-wrap"><span class="sr">View angle</span><select id="viewAngle" aria-label="View angle"><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label></div>
+            <div class="view-toolbar"><strong>Model view</strong><label class="select-wrap"><span class="sr">View angle</span><select id="viewAngle" aria-label="View angle"><option value="review" hidden>Reviewed views</option><option value="iso">Isometric</option><option value="top">Top</option><option value="front">Front</option></select></label></div>
             <div id="geometry"><div class="preview-empty muted">A preview appears after you create or import a model.</div></div>
           </div>
           <div class="preview-footer"><div id="measurements"></div><div class="field"><label class="sr" for="revision">Revision</label><span class="select-wrap"><select id="revision" aria-label="Revision" disabled><option>No revision yet</option></select></span></div><a id="downloadModel" class="secondary hidden">Download FreeCAD model</a><button type="button" id="saveManyfold" class="secondary hidden" disabled>Save to Manyfold</button><a id="manyfoldModel" class="hidden" target="_blank" rel="noopener noreferrer">Open in Manyfold</a><details id="revisionDetails"><summary>Model details</summary><div id="revisionDetailsContent"></div></details><div id="revisionNotice" role="status" aria-live="polite"></div><div id="sliceNotice" role="status"></div></div>
@@ -226,7 +227,7 @@
           <div class="actions"><button type="submit" class="primary" id="sendMessage" disabled>Create preview</button></div>
           <div id="assistantNotice" role="status" aria-live="polite"></div>
           <p id="sessionRecovery" hidden>Your session expired. Your description is still here. <a href="/auth/login" target="_blank" rel="noopener">Sign in again</a> in a new tab, then return here and submit it.</p>
-          <p class="hint">Your provider receives this conversation and selected design details, which can include earlier modeling code. Your model files and printer profiles stay here.</p>
+          <p class="hint">Your provider receives this conversation, selected design details, earlier modeling code, and rendered model views. Your model files and printer profiles stay here.</p>
         </form>
       </section>
       <section class="card hidden" id="importCard" aria-labelledby="prepareHeading">
@@ -320,6 +321,7 @@
   }
   if (backToDesign) backToDesign.onclick = returnToDesign;
   let orbitYaw = 0;
+  let reviewImageUrl = null;
   function redrawPreview() {
     drawGeometry(lastMeasurements);
   }
@@ -474,8 +476,11 @@
     if (content != null) element.textContent = content;
     return element;
   }
-  function preview(measurements) {
+  function preview(measurements, visualReviewUrl = null) {
     lastMeasurements = measurements;
+    reviewImageUrl = visualReviewUrl;
+    viewAngle.querySelector('[value="review"]').hidden = !visualReviewUrl;
+    viewAngle.value = visualReviewUrl ? 'review' : 'iso';
     document.getElementById('main').classList.toggle('workspace-empty', !measurements);
     revisionDetailsContent.replaceChildren();
     revisionDetails.classList.add('hidden');
@@ -485,7 +490,7 @@
   function drawGeometry(measurements) {
     geometryNode.replaceChildren();
     measurementsNode.replaceChildren();
-    viewAngle.parentElement.hidden = !measurements?.preview?.faces?.length;
+    viewAngle.parentElement.hidden = !measurements?.preview?.faces?.length && !reviewImageUrl;
     if (!measurements) {
       const empty = document.createElement('div');
       empty.className = 'preview-empty muted';
@@ -494,6 +499,25 @@
       return;
     }
     const m = measurements;
+    if (reviewImageUrl && viewAngle.value === 'review') {
+      const image = document.createElement('img');
+      image.className = 'visual-review';
+      image.alt = 'Reviewed views of the saved FreeCAD model';
+      image.src = reviewImageUrl;
+      image.onerror = () => {
+        reviewImageUrl = null;
+        viewAngle.value = 'iso';
+        redrawPreview();
+      };
+      geometryNode.append(image);
+      const list = document.createElement('div');
+      list.className = 'measurement-list';
+      line(list, 'Width', formatMm(m.width_mm));
+      line(list, 'Depth', formatMm(m.depth_mm));
+      line(list, 'Height', formatMm(m.height_mm));
+      measurementsNode.append(list);
+      return;
+    }
     if (m.shape === 'cup') {
       const outer = Number(m.outer_diameter_mm);
       const height = Number(m.height_mm);
@@ -684,7 +708,8 @@
     sourceName.textContent = selectedRevision ? `Revision ${revisions.indexOf(selectedRevision) + 1}` : 'Describe a part to create a model.';
     if (workbenchTitle) workbenchTitle.textContent = selectedRevision ? designName : 'New design';
     bookmark(project.id, selectedRevision?.id);
-    preview(selectedRevision && {...selectedRevision.measurements, preview: selectedRevision.preview || selectedRevision.measurements?.preview});
+    preview(selectedRevision && {...selectedRevision.measurements, preview: selectedRevision.preview || selectedRevision.measurements?.preview},
+      selectedRevision?.visual_review_sha256 ? `/api/projects/${encodeURIComponent(project.id)}/revisions/${encodeURIComponent(selectedRevision.id)}/visual-review` : null);
     const hasDetails = selectedRevision?.features?.length || selectedRevision?.checks?.length || selectedRevision?.changed_features;
     const details = revisionDetailsContent;
     revisionDetails.classList.toggle('hidden', !hasDetails);
@@ -782,7 +807,7 @@
         await refreshProjects();
         return;
       }
-      const phase = {planning: 'Planning the model', repairing: 'Revising the build', building: 'Building and inspecting the model'};
+      const phase = {planning: 'Planning the model', repairing: 'Revising the build', building: 'Building and inspecting the model', reviewing: 'Reviewing the model views'};
       setPreviewStatus(run.state === 'queued' ? 'Waiting to start…' :
         (phase[run.phase] || 'Working on the model') + (run.attempt ? ' · attempt ' + run.attempt : ''), true);
       await new Promise(resolve => setTimeout(resolve, 1000));

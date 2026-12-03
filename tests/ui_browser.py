@@ -2,6 +2,7 @@
 
 Run with a Playwright-equipped Python and an installed WebKit browser.
 """
+import base64
 import json
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,10 @@ cup = {'shape': 'cup', 'outer_diameter_mm': 36, 'height_mm': 24,
 projects = {
     'plate': {'id': 'plate', 'messages': [], 'revisions': [{'id': 'one', 'measurements': plate}]},
     'cup': {'id': 'cup', 'messages': [], 'revisions': [{'id': 'two', 'measurements': cup}]},
+    'visual': {'id': 'visual', 'messages': [], 'revisions': [{
+        'id': 'image', 'visual_review_sha256': 'a' * 64,
+        'measurements': {'width_mm': 30, 'depth_mm': 20, 'height_mm': 10},
+        'preview': {'points': [[0,0,0],[30,0,0],[0,20,0]], 'faces': [[0,1,2]]}}]},
 }
 server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=str(PAGE.parent)))
 Thread(target=server.serve_forever, daemon=True).start()
@@ -38,6 +43,10 @@ with sync_playwright() as playwright:
                'features': [{'label': 'Foot', 'type': 'Part::Box'}]}
     def respond(route):
         path = route.request.url.split('/api/', 1)[-1]
+        if path.endswith('/visual-review'):
+            route.fulfill(content_type='image/png', body=base64.b64decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9R1ZsAAAAASUVORK5CYII='))
+            return
         slice_job = {'id': 'new-job', 'source_name': 'Revised guide', 'status': slice_status,
                       'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z',
                       'source_revision': {'revision_id': 'changed'},
@@ -95,6 +104,12 @@ with sync_playwright() as playwright:
     assert not page.locator('#jobHistory').evaluate('(node) => node.open')
     page.locator('#designHistory summary').click()
     page.locator('#projects button').first.wait_for()
+    page.locator('#projects button[data-project="visual"]').click()
+    expect(page.locator('#geometry img.visual-review')).to_be_visible()
+    expect(page.locator('#viewAngle')).to_have_value('review')
+    page.locator('#viewAngle').select_option('iso')
+    expect(page.locator('#geometry svg')).to_be_visible()
+    page.locator('#designHistory summary').click()
     assert page.locator('#reviewCard').is_hidden()
     page.locator('#projects button[data-project="cup"]').click()
     page.get_by_text('Outside diameter', exact=True).wait_for()

@@ -1,5 +1,6 @@
 """Project history, revision isolation, and slicing API checks."""
 
+import base64
 import hashlib
 import http.client
 import json
@@ -107,6 +108,50 @@ class ProjectApiTests(unittest.TestCase):
         self.assertEqual(job["source_revision"], {"project_id": pid, "revision_id": first["id"]})
         self.assertEqual(job["source_sha256"], first["source_sha256"])
 
+    def test_review_image_and_design_brief_follow_selected_revision(self):
+        image = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9R1ZsAAAAASUVORK5CYII=")
+        seen_contexts = []
+        seen_histories = []
+
+        def design(*, message, history, parent_model, parent_context, output, worker, progress):
+            seen_contexts.append(parent_context)
+            seen_histories.append(history)
+            (output / "model.FCStd").write_bytes(message.encode())
+            (output / "model.stl").write_bytes(b"solid test\nendsolid test\n")
+            if parent_model is None:
+                (output / "visual-review.png").write_bytes(image)
+            program = "model = 1"
+            brief = "A changed design" if message == "Longer ears" else "A recognizable inflated animal with a narrow neck and clear ears"
+            return {"state": "ready", "message": "Preview ready.", "program": program,
+                    "program_sha256": hashlib.sha256(program.encode()).hexdigest(),
+                    "design_brief": brief,
+                    "report": {"measurements": {"width_mm": 30}, "features": [], "checks": []}}
+
+        self.server.projects._design_fn = design
+        self.server.projects._worker = object()
+        pid = self.request("POST", "/api/projects", {})[1]["id"]
+        first = self.request("POST", f"/api/projects/{pid}/messages",
+                             {"message": "An inflated animal", "revision_id": None})[1]["revisions"][0]
+        self.assertEqual(first["visual_review_sha256"], hashlib.sha256(image).hexdigest())
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}/revisions/{first['id']}/visual-review"),
+                         (200, image))
+        second = self.request("POST", f"/api/projects/{pid}/messages",
+                              {"message": "Longer ears", "revision_id": first["id"]})[1]["revisions"][-1]
+        self.assertEqual(seen_contexts[1]["design_brief"], first["design_brief"])
+        self.assertEqual(seen_contexts[1]["visual_review_sha256"], first["visual_review_sha256"])
+        branched = self.request("POST", f"/api/projects/{pid}/messages",
+                                {"message": "Shorter tail", "revision_id": first["id"]})[1]["revisions"][-1]
+        self.assertEqual(branched["parent_id"], first["id"])
+        self.assertEqual(seen_contexts[2]["design_brief"], first["design_brief"])
+        self.assertNotEqual(second["design_brief"], seen_contexts[2]["design_brief"])
+        self.assertIn("An inflated animal", [turn["content"] for turn in seen_histories[2]])
+        self.assertNotIn("Longer ears", [turn["content"] for turn in seen_histories[2]])
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}/revisions/{second['id']}/visual-review")[0], 404)
+        image_path = self.root / "jobs" / "projects" / pid / "revisions" / first["id"] / "visual-review.png"
+        image_path.write_bytes(b"tampered image")
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}/revisions/{first['id']}/visual-review")[0], 409)
+
     def test_provider_failure_can_retry_and_requests_are_validated(self):
         status, project = self.request("POST", "/api/projects", {})
         self.assertEqual(status, 201)
@@ -133,7 +178,11 @@ class ProjectApiTests(unittest.TestCase):
         with patch.dict("os.environ", {"STUDIO_CAD_SOCKET": ""}):
             self.assertEqual(self.request("POST", f"/api/projects/{pid}/runs", {"request_id": "unavailable", "message": "A bracket", "revision_id": None})[0], 503)
         self.server.projects._worker = object()
-        self.server.projects._design_fn = lambda **kwargs: {"state": "needs_input", "message": "How wide?"}
+        histories = []
+        def ask(**kwargs):
+            histories.append(kwargs["history"])
+            return {"state": "needs_input", "message": "How wide?"}
+        self.server.projects._design_fn = ask
         payload = {"request_id": "phone-1", "message": "A bracket", "revision_id": None}
         status, run = self.request("POST", f"/api/projects/{pid}/runs", payload)
         self.assertEqual(status, 202)
@@ -149,6 +198,11 @@ class ProjectApiTests(unittest.TestCase):
         status, answer = self.request("POST", f"/api/projects/{pid}/runs", {"request_id": "phone-2", "message": "20 mm wide", "revision_id": None})
         self.assertEqual(status, 202)
         self.assertEqual(answer["reply_to_run_id"], run["id"])
+        for _ in range(100):
+            if len(histories) >= 2:
+                break
+            time.sleep(0.01)
+        self.assertEqual([turn["content"] for turn in histories[1]], ["A bracket", "How wide?"])
 
 
 if __name__ == "__main__":
