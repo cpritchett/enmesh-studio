@@ -166,10 +166,23 @@
       .title-row { grid-template-columns: 1fr; }
       #prepareSlice { justify-self: start; }
     }
+    #cadSettings { width: min(26rem, 90vw); padding: 22px; border: 1px solid #bdc9d4; border-radius: 12px; }
+    #cadSettings::backdrop { background: rgb(18 33 48 / 45%); }
+    #cadSettings form { float: right; }
+    #cadSettings select { width: 100%; }
   </style>
 </head>
 <body class="access-pending">
 <a class="skip secondary" href="#main">Skip to content</a>
+<dialog id="cadSettings" aria-labelledby="settingsTitle">
+  <form method="dialog"><button class="secondary" aria-label="Close settings">Close</button></form>
+  <h2 id="settingsTitle">Workspace settings</h2>
+  <label for="cadBackend">FreeCAD connection</label>
+  <select id="cadBackend"><option value="local">Local FreeCAD worker</option><option value="hosted">Hosted FreeCAD over MCP</option></select>
+  <p id="cadHint" class="muted"></p>
+  <button type="button" id="saveBackend">Test and save</button>
+  <p id="cadStatus" role="status"></p>
+</dialog>
 <div class="shell">
   <header class="app-header">
     <div class="header-inner">
@@ -179,6 +192,7 @@
         <details class="history" name="workspace-library" id="jobHistory"><summary>Jobs</summary><div class="history-panel"><h2>Job history</h2><div class="jobs" id="jobs" aria-label="Saved jobs"></div></div></details>
         <div class="project-list maker-only"><button type="button" class="secondary" id="newProject">New design</button></div>
       </div>
+      <button type="button" id="openSettings" class="secondary maker-only hidden">Settings</button>
       <div class="account"><span class="muted" id="sessionRole" role="status">Checking access…</span><button type="button" class="secondary hidden" id="signOut">Sign out</button></div>
     </div>
   </header>
@@ -1056,6 +1070,40 @@
       signOut.disabled = false;
     }
   };
+  async function refreshAssistant() {
+    const assistant = await request('/api/assistant');
+    assistantConfigured = Boolean(assistant.configured);
+    document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : (assistant.message || 'Assistant setup required');
+    sendButton.disabled = watchingRun || !canMake || !assistantConfigured;
+  }
+  const settingsDialog = document.getElementById('cadSettings');
+  const backendSelect = document.getElementById('cadBackend');
+  const saveBackend = document.getElementById('saveBackend');
+  const cadStatus = document.getElementById('cadStatus');
+  document.getElementById('openSettings').onclick = async () => {
+    cadStatus.textContent = '';
+    saveBackend.disabled = true;
+    settingsDialog.showModal();
+    try {
+      const settings = await request('/api/settings/cad');
+      backendSelect.value = settings.backend;
+      backendSelect.querySelector('[value="hosted"]').disabled = !settings.hosted_configured;
+      document.getElementById('cadHint').textContent = settings.hosted_configured
+        ? 'New operations use this workspace connection.' : 'Configure a hosted endpoint on the server to enable MCP.';
+      saveBackend.disabled = false;
+    } catch (error) { cadStatus.textContent = error.message; }
+  };
+  saveBackend.onclick = async () => {
+    saveBackend.disabled = true;
+    cadStatus.textContent = 'Testing the connection…';
+    try {
+      await request('/api/settings/cad', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({backend: backendSelect.value})});
+      cadStatus.textContent = 'Connection tested and saved.';
+      await refreshAssistant();
+    } catch (error) { cadStatus.textContent = error.message; }
+    finally { saveBackend.disabled = false; }
+  };
   async function initialize() {
     try {
       const session = await request('/api/session');
@@ -1086,10 +1134,7 @@
       await refresh();
     } catch (error) { noticeNode.textContent = error.message; }
     try {
-      const assistant = await request('/api/assistant');
-      assistantConfigured = Boolean(assistant.configured);
-      document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : (assistant.message || 'Assistant setup required');
-      sendButton.disabled = !canMake || !assistantConfigured;
+      await refreshAssistant();
       const initialEpoch = sourceEpoch;
       await refreshProjects();
       const saved = new URLSearchParams(window.location.search);

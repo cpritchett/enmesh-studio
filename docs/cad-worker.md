@@ -54,3 +54,25 @@ python3 -m unittest discover -s tests -p 'test_cad_worker*.py'
 ```
 
 Inspect the image before granting access to the supervisor. Use a base image without credentials, startup hooks, or extra volumes. Keep the digest, package revisions, and test results together. If container cleanup fails, stop the supervisor and inspect the named worker containers before restarting it.
+
+
+## Connect to a hosted FreeCAD service
+
+Enmesh can send CAD builds to another machine over the Model Context Protocol (MCP). The hosted machine runs the supervisor and its disposable FreeCAD containers. Enmesh keeps the project history and slices the returned mesh.
+
+On the CAD host, start the supervisor as described above. Give the MCP service account access to the supervisor socket. Issue a TLS certificate for the service hostname. Mount a shared bearer token of at least 32 random characters on the CAD host and the Enmesh host. Keep the token outside the repository.
+
+On the CAD host, run the following command from the Enmesh checkout. Use the paths for your certificate, private key, token, and supervisor socket.
+
+```sh
+STUDIO_CAD_SOCKET=/run/cad/cad.sock \
+STUDIO_CAD_MCP_TOKEN_FILE=/run/secrets/cad-token \
+python -m workbench.cad_worker.mcp_server --listen 0.0.0.0 --port 8766 \
+  --cert /run/tls/service.crt --key /run/tls/service.key
+```
+
+Allow the Enmesh server to reach that port on the private network. Set `STUDIO_CAD_MCP_URL` on Enmesh to the HTTPS endpoint with path `/mcp`. Set `STUDIO_CAD_MCP_TOKEN_FILE` to the mounted token. If the certificate uses a private authority, set `STUDIO_CAD_MCP_CA_FILE` to its certificate bundle. Start Enmesh with those variables.
+
+In Settings, select **Hosted FreeCAD over MCP**. Choose **Test and save**. The test checks TLS, the token, the protocol version, and both CAD tools before saving the workspace selection. New operations use that selection. To switch back, select **Local FreeCAD worker** and test the connection.
+
+The [MCP transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) describes the connection. Enmesh uses stateless HTTPS requests with JSON responses under the MCP 2025-06-18 protocol. The service exposes `freecad_build_revision` and `freecad_inspect_document`. Build accepts a program, dimension checks, and an optional parent FCStd document. It returns a new FCStd document, an STL, and the inspection report. Inspection returns an STL and a report for an existing FCStd document. Other FreeCAD MCP servers need to provide these tools and artifact formats to serve as an Enmesh backend.

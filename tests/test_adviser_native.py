@@ -138,8 +138,9 @@ class NativeAdviserTests(unittest.TestCase):
         decide.return_value = {"kind": "edit", "message": "Trying", "program": "doc.recompute()",
                                "checks": [{**self.check, "tolerance_mm": -1}]}
         worker = FakeWorker()
-        with self.assertRaisesRegex(AdviserError, "complete native design action"):
-            self.run_it(worker)
+        result = self.run_it(worker)
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("invalid measurement check", result["message"])
         self.assertEqual(worker.calls, [])
 
     @patch("workbench.adviser._native_decision")
@@ -147,9 +148,41 @@ class NativeAdviserTests(unittest.TestCase):
         decide.return_value = {"kind": "edit", "message": "Trying", "program": "doc.recompute()",
                                "checks": [{**self.check, "kind": "feature_extent", "feature_name": "component label with spaces"}]}
         worker = FakeWorker()
-        with self.assertRaisesRegex(AdviserError, "complete native design action"):
-            self.run_it(worker)
+        result = self.run_it(worker)
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("invalid measurement check", result["message"])
         self.assertEqual(worker.calls, [])
+
+    @patch("workbench.adviser._native_decision")
+    def test_provider_failure_keeps_repair_history_and_safe_message(self, decide):
+        decide.side_effect = [
+            {"kind": "edit", "message": "Build", "program": "bad()", "checks": []},
+            AdviserError("The CAD planner timed out while waiting for OpenAI.")]
+        result = self.run_it(FakeWorker(fail_count=1))
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("timed out", result["message"])
+        self.assertEqual([d["phase"] for d in result["diagnostics"]], ["building", "repairing"])
+
+    @patch("workbench.adviser._native_decision")
+    def test_invalid_plan_retries_before_build(self, decide):
+        decide.side_effect = [{}, {"kind": "edit", "message": "Corrected plan",
+                                   "program": "doc.recompute()", "checks": []}]
+        worker = FakeWorker()
+        self.assertEqual(self.run_it(worker)["state"], "ready")
+        self.assertEqual(len(worker.calls), 1)
+        self.assertEqual(decide.call_count, 2)
+
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "fixture-key"})
+    @patch("workbench.adviser.request.urlopen")
+    def test_provider_output_limit_is_distinct_from_timeout(self, remote):
+        remote.return_value = io.BytesIO(json.dumps({
+            "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+        }).encode())
+        with self.assertRaisesRegex(AdviserError, "response length limit"):
+            _native_decision({})
+        remote.side_effect = TimeoutError()
+        with self.assertRaisesRegex(AdviserError, "timed out"):
+            _native_decision({})
 
     @patch.dict(os.environ, {"OPENAI_API_KEY": "fixture-key", "OPENAI_MODEL": "fixture-model"})
     @patch("workbench.adviser.request.urlopen")

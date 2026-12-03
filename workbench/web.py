@@ -20,10 +20,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .adviser import AdviserError, configure_status
 from .auth import FLOW_COOKIE, SESSION_COOKIE, SESSION_SECONDS, OIDCAuth, cookie_value, set_cookie
-from .cad_worker import CadWorker, CadWorkerError
+from .cad_worker import CadWorkerError
 from .manyfold import Manyfold, ManyfoldError
 from .pipeline import PipelineError, export_stl, run_job
-from .projects import ProjectBusyError, ProjectRequestConflictError, ProjectUnavailableError, ProjectStore
+from .projects import CadSettings, ProjectBusyError, ProjectRequestConflictError, ProjectUnavailableError, ProjectStore
 
 APP_NAME = "Enmesh Studio"
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
@@ -86,6 +86,7 @@ class JobStore:
         except BlockingIOError as exc:
             self._lock_file.close()
             raise RuntimeError("This job directory is already in use") from exc
+        self.cad = CadSettings(self.data_dir)
         self.profiles = profiles
         self.freecad = freecad
         self.orca = orca
@@ -182,6 +183,7 @@ class JobStore:
             shutil.rmtree(path)
             raise ValueError("Could not save the model and profile snapshot") from exc
         job = {
+            "cad_backend": self.cad.selected(),
             "id": identifier,
             "source_name": Path(file_name).name,
             "profile_id": profile_id,
@@ -232,7 +234,7 @@ class JobStore:
                 raise ValueError("The source no longer matches the submitted document.")
             mesh = path / "source.stl"
             if not job.get("mesh_sha256"):
-                CadWorker.from_env().export_mesh(source, mesh)
+                self.cad.worker(job.get("cad_backend", "local")).export_mesh(source, mesh)
                 job["mesh_sha256"] = hashlib.sha256(mesh.read_bytes()).hexdigest()
                 with self.lock:
                     _write_json(path / "job.json", job)
@@ -427,13 +429,18 @@ class LocalHandler(BaseHTTPRequestHandler):
             self._json(200, [{"id": p["id"], "name": p["name"]} for p in self.server.store.profiles.values()])
         elif path == "/api/jobs":
             self._json(200, self.server.store.list())
+        elif path == "/api/settings/cad":
+            self._json(200, {"backend": self.server.store.cad.selected(),
+                             "hosted_configured": bool(os.environ.get("STUDIO_CAD_MCP_URL"))})
         elif path == "/api/assistant":
             status = configure_status()
-            socket_path = os.environ.get("STUDIO_CAD_SOCKET", "")
-            worker_ready = bool(socket_path and Path(socket_path).is_absolute() and Path(socket_path).is_socket())
-            if not worker_ready:
-                status["message"] = "Isolated CAD worker needed"
-            elif not status["configured"]:
+            try:
+                self.server.store.cad.worker().check_ready()
+                worker_ready = True
+            except CadWorkerError as exc:
+                worker_ready = False
+                status["message"] = str(exc)
+            if worker_ready and not status["configured"]:
                 status["message"] = "Provider API key needed"
             status["configured"] = bool(status["configured"] and worker_ready)
             status["cad_worker_configured"] = worker_ready
@@ -541,7 +548,18 @@ class LocalHandler(BaseHTTPRequestHandler):
             return
         if not self._require_role(maker=True):
             return
-        if path == "/api/projects":
+        if path == "/api/settings/cad":
+            try:
+                data = self._json_body()
+                if set(data) != {"backend"}:
+                    raise ValueError("Select a CAD backend.")
+                self.server.store.cad.select(data["backend"])
+                self._json(200, {"backend": data["backend"]})
+            except ValueError as exc:
+                self._error(400, str(exc))
+            except CadWorkerError as exc:
+                self._error(422, str(exc))
+        elif path == "/api/projects":
             try:
                 request = self._json_body()
                 if request:
@@ -645,7 +663,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                         self._error(400, "The model upload was incomplete.")
                         return
                     model.write_bytes(content)
-                    report = CadWorker.from_env().inspect(model)
+                    report = self.server.store.cad.worker().inspect(model)
                     self._json(200, {**report, "source_sha256": hashlib.sha256(content).hexdigest()})
             except CadWorkerError as exc:
                 self._error(422, str(exc))

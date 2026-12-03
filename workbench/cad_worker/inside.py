@@ -38,8 +38,13 @@ def _selected(doc):
         if view is not None and hasattr(view, "Visibility") and not view.Visibility:
             continue
         candidates.append(obj)
-    if len(candidates) != 1 or len(candidates[0].Shape.Solids) != 1:
-        raise ValueError("Document must have exactly one final solid")
+    if len(candidates) != 1:
+        names = ", ".join(obj.Name[:40] for obj in candidates[:6])
+        raise ValueError(f"Expected one final object, found {len(candidates)}. Final objects: {names}")
+    solids = candidates[0].Shape.Solids
+    if len(solids) != 1:
+        centers = [tuple(round(v, 1) for v in solid.CenterOfMass) for solid in solids[:6]]
+        raise ValueError(f"{candidates[0].Name} has {len(solids)} disconnected solids. Centers in mm: {centers}")
     shape = candidates[0].Shape
     if not shape.isValid() or shape.Volume <= 0:
         raise ValueError("Final solid is invalid or empty")
@@ -77,7 +82,7 @@ def _features(doc):
                 "type": str(obj.TypeId)[:100],
                 "dependencies": [dep.Name for dep in obj.OutList[:32]]}
         params = {}
-        for field in ("Length", "Width", "Height", "Radius", "Radius1", "Radius2",
+        for field in ("Length", "Width", "Height", "Radius", "Radius1", "Radius2", "Radius3",
                       "Angle", "Size", "Length2"):
             value = getattr(obj, field, None)
             if value is not None:
@@ -100,7 +105,7 @@ def _inspect():
     try:
         selected = _selected(doc)
         shape = selected.Shape
-        box = shape.BoundBox
+        box = shape.optimalBoundingBox(False, False)
         measurements = {"width_mm": round(box.XLength, 3),
                         "depth_mm": round(box.YLength, 3),
                         "height_mm": round(box.ZLength, 3),
@@ -121,6 +126,19 @@ def _inspect():
         App.closeDocument(doc.Name)
 
 
+def _rounded_link(doc, name, start, end, radius):
+    """Create a native ellipsoid whose interior includes both joint centers."""
+    a, b = App.Vector(*start), App.Vector(*end)
+    axis = b - a
+    if axis.Length < 1e-6 or not math.isfinite(radius) or radius <= 0:
+        raise ValueError("A rounded link needs two distinct points and a positive radius")
+    obj = doc.addObject("Part::Ellipsoid", name)
+    obj.Radius1 = axis.Length / 2 + radius
+    obj.Radius2 = obj.Radius3 = radius
+    obj.Placement = App.Placement((a + b) * 0.5, App.Rotation(App.Vector(0, 0, 1), axis))
+    return obj
+
+
 def _build():
     import os
     if os.path.isfile("/input/parent.FCStd"):
@@ -131,7 +149,8 @@ def _build():
         with open("/input/program.py", encoding="utf-8") as stream:
             program = stream.read()
         namespace = {"doc": doc, "App": App, "Part": Part, "Sketcher": Sketcher,
-                     "math": math, "__builtins__": __builtins__}
+                     "math": math, "__builtins__": __builtins__,
+                     "rounded_link": lambda name, start, end, radius: _rounded_link(doc, name, start, end, radius)}
         exec(compile(program, "generated.py", "exec"), namespace)
         doc.recompute()
         _selected(doc)

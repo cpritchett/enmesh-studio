@@ -26,7 +26,7 @@ class WebMilestoneTests(unittest.TestCase):
         self.profile_path = self.root / "profiles.json"
         profile = {"id": "example", "name": "Example printer", **self.profile_files}
         self.profile_path.write_text(json.dumps([profile]), encoding="utf-8")
-        worker_patch = patch("workbench.web.CadWorker.from_env")
+        worker_patch = patch("workbench.cad_worker.CadWorker.from_env")
         self.worker = worker_patch.start().return_value
         self.addCleanup(worker_patch.stop)
         self.worker.export_mesh.side_effect = lambda source, mesh: mesh.write_bytes(b"inspected STL")

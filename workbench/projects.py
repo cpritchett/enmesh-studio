@@ -52,12 +52,42 @@ def _save(path: Path, record: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
+class CadSettings:
+    """One persisted backend selection for this workspace."""
+
+    def __init__(self, data_dir):
+        self.path = Path(data_dir) / "cad-settings.json"
+
+    def selected(self):
+        try:
+            return json.loads(self.path.read_text())["backend"]
+        except FileNotFoundError:
+            return "local"
+
+    def worker(self, backend=None):
+        from .cad_worker import CadWorker, CadWorkerError
+        from .cad_worker.mcp import HostedFreeCAD
+        backend = self.selected() if backend is None else backend
+        if backend == "local":
+            return CadWorker.from_env()
+        if backend == "hosted":
+            return HostedFreeCAD()
+        raise CadWorkerError("Unknown CAD backend.")
+
+    def select(self, backend):
+        if backend not in ("local", "hosted"):
+            raise ValueError("Select a CAD backend.")
+        self.worker(backend).check_ready()
+        _save(self.path, {"backend": backend})
+
+
 class ProjectStore:
     def __init__(self, data_dir: Path, freecad: str, *, design_fn=None, worker=None):
         self.root = data_dir.expanduser().resolve() / "projects"
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
         self.freecad = freecad
+        self.cad = CadSettings(self.root.parent)
         self._design_fn = design_fn
         self._worker = worker
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="design-run")
@@ -230,12 +260,11 @@ class ProjectStore:
                         raise ProjectRequestConflictError("request_id already belongs to a different request")
                     return existing
             # Reject unavailable execution before persisting a paid or retryable request.
+            backend = self.cad.selected()
             if self._worker is None:
-                from .cad_worker import CadWorker, CadWorkerError
+                from .cad_worker import CadWorkerError
                 try:
-                    native_worker = CadWorker.from_env()
-                    if not native_worker.socket_path.is_socket():
-                        raise ProjectUnavailableError("Isolated CAD worker is unavailable")
+                    self.cad.worker(backend).check_ready()
                 except CadWorkerError as exc:
                     raise ProjectUnavailableError(str(exc)) from exc
             if self._design_fn is None:
@@ -253,7 +282,7 @@ class ProjectStore:
             run_id = uuid.uuid4().hex
             newest = max(existing_runs, key=lambda item: item.get("created_at", ""), default=None)
             previous = newest if newest and newest.get("state") == "needs_input" else None
-            run = {"id": run_id, "project_id": identifier, "request_id": request_id,
+            run = {"id": run_id, "cad_backend": backend, "project_id": identifier, "request_id": request_id,
                    "status_url": f"/api/projects/{identifier}/runs/{run_id}",
                    "message_input": message.strip(), "requested_revision_id": requested_parent,
                    "parent_revision_id": revision_id, "parent_source_sha256": parent["source_sha256"] if parent else None,
@@ -302,8 +331,7 @@ class ProjectStore:
             else:
                 design = self._design_fn
             if self._worker is None:
-                from .cad_worker import CadWorker
-                worker = CadWorker.from_env()
+                worker = self.cad.worker(run.get("cad_backend", "local"))
             else:
                 worker = self._worker
 

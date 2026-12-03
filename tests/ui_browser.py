@@ -30,6 +30,7 @@ with sync_playwright() as playwright:
     slice_calls = []
     slice_status = 'queued'
     session_role = ['maker']
+    cad_backend = ['local']
     new_rev = {'id': 'three', 'measurements': {'width_mm': 15, 'depth_mm': 10, 'height_mm': 5},
                'preview': {'points': [[0,0,0],[15,0,0],[0,10,0]], 'faces': [[0,1,2]]},
                'checks': [{'name': 'Foot length', 'passed': True, 'target_mm': 15,
@@ -49,6 +50,11 @@ with sync_playwright() as playwright:
                 'jobs': ([slice_job] if slice_calls else []) +
                         [{'id': 'old-job', 'source_name': 'Previous job', 'status': 'ready',
                           'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z', 'review': {}}]}
+        if path == 'settings/cad':
+            if route.request.method == 'POST':
+                cad_backend[0] = route.request.post_data_json['backend']
+            route.fulfill(json={'backend': cad_backend[0], 'hosted_configured': True})
+            return
         parts = path.split('/')
         if path == 'projects' and route.request.method == 'POST':
             projects['fresh'] = {'id': 'fresh', 'messages': [], 'revisions': []}
@@ -77,6 +83,14 @@ with sync_playwright() as playwright:
             route.fulfill(json=answer)
     page.route('**/api/**', respond)
     page.goto('http://127.0.0.1:' + str(server.server_port) + '/index.html')
+    page.get_by_role('button', name='Settings', exact=True).click()
+    dialog = page.get_by_role('dialog')
+    expect(dialog).to_be_visible()
+    dialog.get_by_label('FreeCAD connection').select_option('hosted')
+    dialog.get_by_role('button', name='Test and save').click()
+    expect(dialog.get_by_role('status')).to_have_text('Connection tested and saved.')
+    assert cad_backend[0] == 'hosted'
+    dialog.get_by_role('button', name='Close settings').click()
     assert not page.locator('#designHistory').evaluate('(node) => node.open')
     assert not page.locator('#jobHistory').evaluate('(node) => node.open')
     page.locator('#designHistory summary').click()
