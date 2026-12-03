@@ -65,16 +65,18 @@ class OIDCAuthTests(unittest.TestCase):
         viewer = self._complete(["studio-viewers"])
         self.assertEqual(self.auth.role(maker), "maker")
         self.assertEqual(self.auth.role(viewer), "viewer")
+        self.assertEqual(self.auth.subject(maker), "person")
         self.auth.logout(maker)
+        self.assertIsNone(self.auth.subject(maker))
         self.assertIsNone(self.auth.role(maker))
         self.assertEqual(self.auth.role(viewer), "viewer")
 
     def test_session_last_one_hour_after_validated_sign_in(self):
         session = self._complete(["studio-makers"])
-        expiry, role = self.auth.sessions[session]
+        expiry, role, subject = self.auth.sessions[session]
         self.assertEqual(role, "maker")
         self.assertAlmostEqual(expiry, time.time() + SESSION_SECONDS, delta=3)
-        self.auth.sessions[session] = (time.time() - 1, role)
+        self.auth.sessions[session] = (time.time() - 1, role, subject)
         self.assertIsNone(self.auth.role(session))
         self.assertNotIn(session, self.auth.sessions)
 

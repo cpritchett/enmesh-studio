@@ -35,6 +35,14 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _save(path: Path, record: dict) -> None:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -43,11 +51,7 @@ def _save(path: Path, record: dict) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        _sync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -99,9 +103,26 @@ class ProjectStore:
         self._executor.shutdown(wait=True, cancel_futures=True)
 
     def _recover_runs(self) -> None:
-        for temporary in self.root.glob("*/revisions/.build-*"):
-            if temporary.is_dir() and not temporary.is_symlink():
-                shutil.rmtree(temporary, ignore_errors=True)
+        for pattern in ("*/revisions/.build-*", "*/revisions/.desktop-*"):
+            for temporary in self.root.glob(pattern):
+                if temporary.is_dir() and not temporary.is_symlink():
+                    shutil.rmtree(temporary, ignore_errors=True)
+        # A power loss between the revision rename and the project manifest write
+        # leaves a complete but unpublished directory. Only recover marked saves.
+        for marker in self.root.glob("*/revisions/*/.desktop-uncommitted"):
+            destination = marker.parent
+            project_directory = destination.parent.parent
+            if (not PROJECT_ID.fullmatch(destination.name) or destination.is_symlink()
+                    or not marker.is_file() or marker.is_symlink()):
+                continue
+            try:
+                record = self.get(project_directory.name)
+            except (FileNotFoundError, ValueError):
+                continue
+            if any(entry["id"] == destination.name for entry in record["revisions"]):
+                marker.unlink()
+            else:
+                shutil.rmtree(destination)
         for path in self.root.glob("*/runs/*.json"):
             try:
                 run = json.loads(path.read_text(encoding="utf-8"))
@@ -329,10 +350,10 @@ class ProjectStore:
             lineage_unknown = False
             while ancestor is not None and ancestor["id"] not in seen_revisions:
                 seen_revisions.add(ancestor["id"])
-                if not isinstance(ancestor.get("run_id"), str):
-                    lineage_unknown = True
-                else:
+                if isinstance(ancestor.get("run_id"), str):
                     allowed_run_ids.add(ancestor["run_id"])
+                elif ancestor.get("origin") != "desktop":
+                    lineage_unknown = True
                 ancestor = revision_by_id.get(ancestor.get("parent_id"))
             pending_run_ids = list(allowed_run_ids)
             if run.get("reply_to_run_id"):
@@ -494,6 +515,119 @@ class ProjectStore:
                 _save(path, run)
         finally:
             shutil.rmtree(temp, ignore_errors=True)
+
+    def save_desktop_revision(self, project_id: str, parent_id: str, source: bytes,
+                              save_id: str, *, expected_head: str) -> dict:
+        """Publish an inspected desktop edit as an immutable child revision."""
+        from .cad_worker import MAX_DOCUMENT
+
+        if not isinstance(parent_id, str) or not PROJECT_ID.fullmatch(parent_id):
+            raise ValueError("Invalid parent revision ID")
+        if not isinstance(expected_head, str) or not PROJECT_ID.fullmatch(expected_head):
+            raise ValueError("Invalid expected head revision ID")
+        if not isinstance(save_id, str) or not PROJECT_ID.fullmatch(save_id):
+            raise ValueError("Invalid save ID")
+        if not isinstance(source, bytes) or not source or len(source) > MAX_DOCUMENT:
+            raise ValueError("FreeCAD document must be between 1 byte and 32 MiB")
+
+        folder = self._folder(project_id)
+        source_sha256 = hashlib.sha256(source).hexdigest()
+        with self._lock(project_id):
+            project = self.get(project_id)
+            previous = next((revision for revision in project["revisions"]
+                             if revision.get("desktop_save_id") == save_id), None)
+            if previous is not None:
+                if (previous.get("parent_id") != parent_id
+                        or previous.get("expected_head") != expected_head
+                        or previous["source_sha256"] != source_sha256):
+                    raise ProjectRequestConflictError("Save ID belongs to another desktop edit")
+                self.model_bytes(project_id, previous["id"])
+                return previous
+
+            parent = next((revision for revision in project["revisions"]
+                           if revision["id"] == parent_id), None)
+            if parent is None:
+                raise FileNotFoundError("Parent revision not found")
+            if project["revisions"][-1]["id"] != expected_head:
+                raise ProjectRequestConflictError("A newer revision exists. Reopen the model before saving")
+            if any(self.run(project_id, path.stem).get("state") in RUN_STATES
+                   for path in (folder / "runs").glob("*.json") if RUN_ID.fullmatch(path.stem)):
+                raise ProjectBusyError("A design is already running in this project")
+            self.model_bytes(project_id, parent_id)
+            if source_sha256 == parent["source_sha256"]:
+                raise ValueError("The FreeCAD model has no changes to save")
+
+            revision_id = uuid.uuid4().hex
+            temp = folder / "revisions" / f".desktop-{revision_id}"
+            temp.mkdir(mode=0o700)
+            try:
+                model = temp / "model.FCStd"
+                mesh = temp / "model.stl"
+                with model.open("wb") as stream:
+                    stream.write(source)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                worker = self._worker or self.cad.worker()
+                report = worker.export_mesh(model, mesh)
+                if not isinstance(report, dict) or not mesh.is_file() or mesh.is_symlink():
+                    raise ValueError("The CAD worker did not inspect the desktop edit")
+                if not 0 < mesh.stat().st_size <= 64 * 1024 * 1024:
+                    raise ValueError("The CAD mesh exceeds the size limit")
+                with mesh.open("rb") as stream:
+                    os.fsync(stream.fileno())
+                features = report.get("features", [])
+                if not isinstance(features, list):
+                    raise ValueError("The CAD worker feature list is invalid")
+                previous_features = {item["name"]: item for item in parent.get("features", [])
+                                     if isinstance(item, dict) and item.get("name")}
+                current_features = {item["name"]: item for item in features
+                                    if isinstance(item, dict) and item.get("name")}
+                preview = report.get("preview")
+                preview_sha256 = (hashlib.sha256(json.dumps(preview, sort_keys=True, separators=(",", ":"),
+                                                           allow_nan=False).encode()).hexdigest()
+                                  if preview is not None else None)
+                revision = {
+                    "id": revision_id, "parent_id": parent_id, "expected_head": expected_head,
+                    "desktop_save_id": save_id, "origin": "desktop",
+                    "parent_source_sha256": parent["source_sha256"],
+                    "source_sha256": source_sha256,
+                    "mesh_sha256": hashlib.sha256(mesh.read_bytes()).hexdigest(),
+                    "program_sha256": None, "report": report,
+                    "measurements": report.get("measurements", {}),
+                    "features": features, "preview": preview, "preview_sha256": preview_sha256,
+                    "checks": report.get("checks", []),
+                    "changed_features": {
+                        "Added": sorted(current_features.keys() - previous_features.keys()),
+                        "Removed": sorted(previous_features.keys() - current_features.keys()),
+                        "Changed": sorted(name for name in current_features.keys() & previous_features.keys()
+                                          if current_features[name] != previous_features[name]),
+                    },
+                    "created_at": _now(),
+                }
+                revision_folder = folder / "revisions" / revision_id
+                (temp / ".desktop-uncommitted").touch(exist_ok=False)
+                _sync_directory(temp)
+                os.replace(temp, revision_folder)
+                _sync_directory(revision_folder.parent)
+                project["revisions"].append(revision)
+                project["updated_at"] = _now()
+                _save(folder / "project.json", project)
+                (revision_folder / ".desktop-uncommitted").unlink()
+                return revision
+            except Exception:
+                revision_folder = folder / "revisions" / revision_id
+                if revision_folder.is_dir() and not revision_folder.is_symlink():
+                    try:
+                        committed = self.get(project_id)
+                    except (FileNotFoundError, ValueError):
+                        committed = None
+                    if committed is not None and not any(entry["id"] == revision_id
+                                                         for entry in committed["revisions"]):
+                        shutil.rmtree(revision_folder)
+                        _sync_directory(revision_folder.parent)
+                raise
+            finally:
+                shutil.rmtree(temp, ignore_errors=True)
 
     def add_message(self, identifier: str, message: str, revision_id: str | None = None) -> dict:
         """Compatibility endpoint using the same native admission as async runs."""

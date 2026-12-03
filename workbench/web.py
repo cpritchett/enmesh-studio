@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .adviser import AdviserError, configure_status
 from .auth import FLOW_COOKIE, SESSION_COOKIE, SESSION_SECONDS, OIDCAuth, cookie_value, set_cookie
 from .cad_worker import CadWorkerError
+from .desktop_exchange import DesktopExchange
 from .manyfold import Manyfold, ManyfoldError
 from .pipeline import PipelineError, export_stl, run_job
 from .projects import CadSettings, ProjectBusyError, ProjectRequestConflictError, ProjectUnavailableError, ProjectStore
@@ -289,12 +290,26 @@ class LocalServer(ThreadingHTTPServer):
         if bool(manyfold_origin) != bool(manyfold_token):
             raise ValueError("Manyfold needs both its origin and token file.")
         self.manyfold = Manyfold(manyfold_origin, manyfold_token) if manyfold_origin and manyfold_token else None
+        desktop_dir = os.environ.get("ENMESH_DESKTOP_EXCHANGE")
+        self.desktop_url = os.environ.get("ENMESH_DESKTOP_URL")
+        self.desktop_subject = os.environ.get("ENMESH_DESKTOP_SUBJECT")
+        if desktop_dir or self.desktop_url or self.desktop_subject:
+            parsed = urlsplit(self.desktop_url or "")
+            if (not desktop_dir or not Path(desktop_dir).is_absolute() or parsed.scheme != "https"
+                    or not parsed.hostname or parsed.username is not None or parsed.path not in ("", "/")
+                    or parsed.query or parsed.fragment or any(c.isspace() or c == chr(92) for c in self.desktop_url)):
+                raise ValueError("Desktop editing requires an absolute exchange directory and HTTPS desktop origin.")
+            if public_origin and not (self.auth and self.desktop_subject):
+                raise ValueError("A shared deployment must enroll one OIDC subject for its desktop.")
         super().__init__(address, LocalHandler)
         self.store = store
         self.preview_slot = threading.Lock()
         self.projects = ProjectStore(store.data_dir, store.freecad)
+        self.desktop = DesktopExchange(self.projects, Path(desktop_dir)) if desktop_dir else None
 
     def server_close(self) -> None:
+        if self.desktop:
+            self.desktop.close()
         self.projects.close()
         super().server_close()
 
@@ -354,6 +369,17 @@ class LocalHandler(BaseHTTPRequestHandler):
             return "maker"
         session = cookie_value(self.headers.get("Cookie", ""), SESSION_COOKIE)
         return self.server.auth.role(session)
+
+    def _desktop_owner(self) -> str | None:
+        if not self.server.desktop or self._role() != "maker":
+            return None
+        if not self.server.auth:
+            return "local"
+        cookie = cookie_value(self.headers.get("Cookie", ""), SESSION_COOKIE)
+        subject = self.server.auth.subject(cookie)
+        if subject and subject == self.server.desktop_subject:
+            return subject
+        return None
 
     def _require_role(self, *, maker: bool = False) -> bool:
         role = self._role()
@@ -422,9 +448,20 @@ class LocalHandler(BaseHTTPRequestHandler):
             self._response(200, html.encode(), "text/html; charset=utf-8")
         elif path == "/api/session":
             session = {"role": self._role(), "oidc": self.server.auth is not None}
+            if self._desktop_owner() is not None:
+                session["desktop"] = self.server.desktop_url
             if self.server.manyfold is not None:
                 session["manyfold"] = True
             self._json(200, session)
+        elif re.fullmatch(r"/api/desktop-sessions/[0-9a-f]{32}", path):
+            owner = self._desktop_owner()
+            if owner is None:
+                self._error(403, "Desktop editing is unavailable for this account")
+                return
+            try:
+                self._json(200, self.server.desktop.status(path.rsplit("/", 1)[1], owner))
+            except FileNotFoundError:
+                self._error(404, "Desktop edit session not found")
         elif path == "/api/profiles":
             self._json(200, [{"id": p["id"], "name": p["name"]} for p in self.server.store.profiles.values()])
         elif path == "/api/jobs":
@@ -564,6 +601,25 @@ class LocalHandler(BaseHTTPRequestHandler):
                            cookie=set_cookie(SESSION_COOKIE, "", 0))
             return
         if not self._require_role(maker=True):
+            return
+        if re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/desktop", path):
+            owner = self._desktop_owner()
+            if owner is None:
+                self._error(403, "Desktop editing is unavailable for this account")
+                return
+            try:
+                if self._json_body():
+                    raise ValueError("Open the revision with an empty JSON object")
+                _, _, _, project, _, revision, _ = path.split("/")
+                self._json(201, self.server.desktop.open(project, revision, owner))
+            except FileNotFoundError:
+                self._error(404, "Project or revision not found")
+            except (ProjectBusyError, ProjectRequestConflictError) as exc:
+                self._error(409, str(exc))
+            except (OSError, ProjectUnavailableError):
+                self._error(503, "FreeCAD desktop is unavailable")
+            except ValueError as exc:
+                self._error(400, str(exc))
             return
         if path == "/api/settings/cad":
             try:

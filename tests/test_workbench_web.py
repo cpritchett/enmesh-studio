@@ -186,6 +186,34 @@ class WebMilestoneTests(unittest.TestCase):
         finally:
             recovered.close()
 
+    def test_desktop_sessions_require_the_enrolled_maker(self):
+        project, revision, edit = "1" * 32, "2" * 32, "3" * 32
+        open_url = f"/api/projects/{project}/revisions/{revision}/desktop"
+        status_url = f"/api/desktop-sessions/{edit}"
+        self.server.desktop = Mock()
+        self.server.desktop.open.return_value = {"id": edit}
+        self.server.desktop.status.return_value = {"id": edit, "state": "open"}
+        self.server.desktop_url = "https://cad.example"
+        self.server.desktop_subject = "enrolled"
+        self.server.auth = Mock()
+        for role, subject, denied in ((None, None, 401), ("viewer", "enrolled", 403),
+                                      ("maker", "other", 403)):
+            self.server.auth.role.return_value = role
+            self.server.auth.subject.return_value = subject
+            self.assertEqual(self.request("POST", open_url, body=b"{}",
+                                         headers={"Content-Type": "application/json"})[0], denied)
+            self.assertEqual(self.request("GET", status_url)[0], denied)
+            self.assertNotIn("desktop", self.request("GET", "/api/session")[1])
+        self.server.desktop.open.assert_not_called()
+        self.server.auth.role.return_value = "maker"
+        self.server.auth.subject.return_value = "enrolled"
+        self.assertEqual(self.request("GET", "/api/session")[1]["desktop"], "https://cad.example")
+        self.assertEqual(self.request("POST", open_url, body=b"{}",
+                                     headers={"Content-Type": "application/json"})[0], 201)
+        self.server.desktop.open.assert_called_once_with(project, revision, "enrolled")
+        self.assertEqual(self.request("GET", status_url)[1]["state"], "open")
+        self.server.desktop.status.assert_called_once_with(edit, "enrolled")
+
     def test_proxy_requires_matching_peer_host_and_origin(self):
         self.server.public_origin = "https://studio.example"
         headers = {"Host": "studio.example", "Origin": "https://studio.example", "Content-Type": "application/json"}

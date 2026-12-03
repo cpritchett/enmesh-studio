@@ -63,7 +63,7 @@ class OIDCAuth:
         self.callback = origin + "/auth/callback"
         self.lock = threading.RLock()
         self.flows: dict[str, tuple[float, str, str, str]] = {}
-        self.sessions: dict[str, tuple[float, str]] = {}
+        self.sessions: dict[str, tuple[float, str, str]] = {}
         self._metadata: dict | None = None
 
     def _metadata_for_provider(self) -> dict:
@@ -152,7 +152,7 @@ class OIDCAuth:
             self.sessions = {key: value for key, value in self.sessions.items() if value[0] > now}
             if len(self.sessions) >= 512:
                 raise AuthenticationError("Too many active sessions")
-            self.sessions[session] = (expiry, role)
+            self.sessions[session] = (expiry, role, claims["sub"])
         return session
 
     def role(self, session: str | None) -> str | None:
@@ -164,6 +164,11 @@ class OIDCAuth:
                 return row[1]
             self.sessions.pop(session, None)
         return None
+
+    def subject(self, session: str | None) -> str | None:
+        with self.lock:
+            row = self.sessions.get(session or "")
+            return row[2] if row and row[0] > time.time() else None
 
     def logout(self, session: str | None) -> None:
         if session:
