@@ -137,6 +137,10 @@ millimeters. Use loft_polygon(name, plane, sections, ruled=True) for noncircular
 is (offset, [(u,v), ...]) with equally many corresponding perimeter vertices at every station.
 For example, use two nested-sized outlines at two heights for a flared enclosure. Sample curves
 with short straight segments in the outline. For any loft use one of the supplied helpers.
+For a connected group of two or more parts, prefer fuse_parts(name, objects). It builds one
+editable union in any order and reports a disconnected component's closest points. Give the
+main form and each attachment their own named native feature. A loop may use a single editable
+Part::Torus (Radius1 major, Radius2 tube) instead of assembling adjacent tangent segments.
 Use distinct offsets in increasing order and give each circular section a positive radius.
 Plane XY has normal +Z, XZ has -Y, YZ has +X. Coordinates u,v follow the letters of the plane.
 For a flowing silhouette pass ruled=False to loft_round; smooth interpolation can bulge beyond the circles. These helpers return a native Body you can link in a Boolean.
@@ -487,7 +491,7 @@ def _repair_feedback(error, report):
 
 def _worker_program(program):
     """Ship the native sketch helpers with the design so existing workers can execute it."""
-    if not re.search(r"\b(?:loft_round|loft_polygon|extrude_polygon|require_joint)\s*\(", program):
+    if not re.search(r"\b(?:loft_round|loft_polygon|extrude_polygon|require_joint|fuse_parts)\s*\(", program):
         return program
     prelude = MODELING_PRELUDE.rstrip() + "\n\n# Generated design\n"
     return program if program.startswith(prelude) else prelude + program

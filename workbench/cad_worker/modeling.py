@@ -141,6 +141,38 @@ def extrude_polygon(name, plane, points, depth_mm, offset_mm=0):
     return body
 
 
+def fuse_parts(name, objects):
+    """Join native features as a group. Their order does not imply adjacency."""
+    objects = list(objects)
+    if not 2 <= len(objects) <= 96:
+        raise ValueError("A group union needs between 2 and 96 features")
+    doc.recompute()
+    for item in objects:
+        if item.Shape.isNull() or not item.Shape.isValid():
+            raise ValueError("Invalid union input " + str(item.Name)[:48])
+    union = doc.addObject("Part::MultiFuse", name)
+    union.Shapes = objects
+    doc.recompute()
+    if union.Shape.isNull() or not union.Shape.isValid():
+        raise ValueError("Invalid union " + str(union.Name)[:48])
+    solids = union.Shape.Solids
+    if len(solids) != 1:
+        if 2 <= len(solids) <= 96:
+            # The smallest component is often an unattached detail.
+            smallest = min(range(len(solids)), key=lambda i: solids[i].Volume)
+            piece = solids[smallest]
+            rest = Part.makeCompound([solid for i, solid in enumerate(solids) if i != smallest])
+            gap, pairs, _ = piece.distToShape(rest)
+            if pairs:
+                a, b = pairs[0]
+                raise ValueError(("Union {} has {} solids; smallest component near "
+                                  "({:.2f},{:.2f},{:.2f}) is {:.3f} mm from "
+                                  "({:.2f},{:.2f},{:.2f})").format(
+                    union.Name, len(solids), a.x, a.y, a.z, gap, b.x, b.y, b.z))
+        raise ValueError("Group union did not form one solid")
+    return union
+
+
 def require_joint(fixed, attachment):
     """Require measured volume overlap for one suspected contact.
 

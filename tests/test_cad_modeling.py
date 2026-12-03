@@ -166,6 +166,13 @@ for name in ('Tangent', 'Gap'):
         raise AssertionError('The disconnected joint was accepted')
     except ValueError as error:
         results[name] = str(error)
+joined = fuse_parts("Grouped", [doc.getObject('Overlap'), fixed])
+assert joined.TypeId == 'Part::MultiFuse' and len(joined.Shape.Solids) == 1
+try:
+    fuse_parts("Split", [doc.getObject('Gap'), fixed])
+    raise AssertionError("Disconnected union was accepted")
+except ValueError as e:
+    results['group_gap'] = str(e)
 (folder / 'joints.json').write_text(json.dumps(results))
 App.closeDocument(doc.Name)
 """, encoding="utf-8")
@@ -175,6 +182,8 @@ App.closeDocument(doc.Name)
             screen_fcstd((folder / "joints.FCStd").read_bytes())
             observed = json.loads((folder / "joints.json").read_text())
             self.assertGreater(observed["overlap"], 0)
+            self.assertIn("2 solids", observed["group_gap"])
+            self.assertIn("3.000 mm", observed["group_gap"])
             self.assertIn("Joint Fixed to Tangent", observed["Tangent"])
             self.assertIn("gap 0.000 mm", observed["Tangent"])
             self.assertIn("Joint Fixed to Gap", observed["Gap"])
