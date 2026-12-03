@@ -94,7 +94,7 @@ A failed export or slice remains visible in its job record. Retry a transient fa
 
 ## Design a part with the assistant
 
-Set `OPENAI_API_KEY` in the server environment before you start the application. You can supply the key from your password manager. The assistant uses the `gpt-5.4-2026-03-05` snapshot by default. To select another OpenAI model that supports structured outputs, set `OPENAI_MODEL`.
+Set `OPENAI_API_KEY` in the server environment before you start the application. You can supply the key from your password manager. The assistant uses the `gpt-5.4-2026-03-05` snapshot by default. To select another OpenAI model that supports image inputs and structured outputs, set `OPENAI_MODEL`.
 
 Connect the web service to a local worker with `STUDIO_CAD_SOCKET`, or choose a [hosted FreeCAD service](docs/cad-worker.md#connect-to-a-hosted-freecad-service) in Settings. Keep the provider key in the web service. A file import requires the worker and works without a provider key.
 
@@ -103,7 +103,7 @@ Connect the web service to a local worker with `STUDIO_CAD_SOCKET`, or choose a 
 3. Select a revision and describe a feature to add, remove, or change. You can return to that design while the worker runs.
 4. Select the revision you want to slice. Choose **Prepare slice**, select a profile, and start the slice. Download the G-code from the job review.
 
-The provider receives recent messages and selected design context. That context can include feature names, dimensions, and earlier modeling code. Model files, slicer profiles, and G-code stay local. [Assistant design](docs/conversational-cad.md) · [Workspace design](docs/design-workspace.md)
+The provider receives recent messages, the design brief, and selected modeling context. This can include feature names, dimensions, and earlier modeling code. For visual review, the provider also receives monochrome views of the candidate and the selected parent when available. Model files, slicer profiles, and G-code stay local. [Assistant design](docs/conversational-cad.md) · [Workspace design](docs/design-workspace.md)
 
 ## Development and credit
 

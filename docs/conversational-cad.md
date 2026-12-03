@@ -31,7 +31,7 @@ If a maker requests a new feature, retain the useful parent sketches, constraint
 | Project store | Validated files, observations, and the original turn and parent IDs | Publish one immutable revision. Record the parent and source digests, private edit program and digest, runtime identity, changed features, measurements, and preview/mesh digests. |
 | Browser and slice worker | Published revision ID, selected profile, verified artifacts | Show the measured model. Bind the slice to its FCStd digest, the mesh derived from that document, and the profile snapshot. |
 
-The provider receives only the conversation and the modeling context needed for that turn. For edits, this can include earlier generated code and selected feature parameters. Disclose this before enabling the assistant. Keep FCStd binaries, credentials, machine profiles, unrelated projects, and raw runtime logs local. Use the existing access rules for project data.
+The provider receives only the conversation and the modeling context needed for that turn. For edits, this can include earlier generated code and selected feature parameters. The visual reviewer receives rendered images of the candidate and, when available, the selected parent. Disclose this before enabling the assistant. Keep FCStd binaries, credentials, machine profiles, unrelated projects, and raw runtime logs local. Use the existing access rules for project data.
 
 ### Geometry and repair
 
@@ -104,3 +104,12 @@ Do not change source, instructions, builders, fixtures, or worker policy to fit 
 ## Reuse and distribution
 
 Reuse the project store, profile snapshots, authorization, active-source UI, and existing FreeCAD export and Orca review logic where their contracts still hold. The FreeCAD runtime supplies native modeling operations. Keep inherited export attribution intact. Before copying any external worker, agent, or modeling code, record its source revision, license and required notices. Review binary redistribution separately if an image bundles CAD or slicer binaries. [FreeCAD project](https://github.com/FreeCAD/FreeCAD) · [Existing third-party notices](../THIRD_PARTY_NOTICES.md)
+
+
+## Review the shape
+
+The assistant records a short design brief with each new revision. The brief describes the use, proportions, and features that identify the part. The next edit starts with the brief from the selected revision. Earlier revisions without a brief still support edits.
+
+After FreeCAD passes its geometry and dimension checks, Enmesh renders three views of the actual shape in one color. The configured model identifies the candidate from the views alone. A separate review compares that observation and the views with the conversation. For a revision, the reviewer can also compare the selected parent image. If the shape misses the request, the planner receives the observation and can try again within the repair limit. If a turn encounters both CAD and visual failures, it can use a fourth attempt within the original time limit. If review fails, Enmesh leaves the last accepted revision available.
+
+The workspace shows the same image the reviewer accepted. Use the view selector to inspect the model from another angle. The visual review judges appearance. The CAD worker supplies the measurements.

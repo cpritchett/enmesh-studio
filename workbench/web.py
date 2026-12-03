@@ -481,6 +481,23 @@ class LocalHandler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(content)
+        elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/revisions/[0-9a-f]{32}/visual-review", path):
+            parts = path.split("/")
+            try:
+                content = self.server.projects.visual_review_bytes(parts[3], parts[5])
+            except FileNotFoundError:
+                self._error(404, "Visual review not found")
+                return
+            except ValueError as exc:
+                self._error(409, str(exc))
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(content)
         else:
             match = re.fullmatch(r"/api/jobs/([0-9a-f]{32})(/gcode)?", path)
             if match is None:

@@ -213,6 +213,21 @@ class ProjectStore:
             raise ValueError("The saved mesh does not match its revision record")
         return content
 
+    def visual_review_bytes(self, identifier: str, revision_id: str) -> bytes:
+        revision, model = self.revision(identifier, revision_id)
+        expected = revision.get("visual_review_sha256")
+        if not isinstance(expected, str):
+            raise FileNotFoundError("Visual review not found")
+        image = model.with_name("visual-review.png")
+        if image.is_symlink() or not image.is_file():
+            raise ValueError("The visual review image is missing")
+        with image.open("rb") as stream:
+            content = stream.read(4 * 1024 * 1024 + 1)
+        if (len(content) > 4 * 1024 * 1024 or not content.startswith(b"\x89PNG\r\n\x1a\n")
+                or hashlib.sha256(content).hexdigest() != expected):
+            raise ValueError("The visual review image does not match its revision record")
+        return content
+
     def _run_path(self, identifier: str, run_id: str) -> Path:
         if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
             raise ValueError("Invalid run ID")
@@ -281,7 +296,8 @@ class ProjectStore:
                 raise ValueError("Revision does not belong to this project")
             run_id = uuid.uuid4().hex
             newest = max(existing_runs, key=lambda item: item.get("created_at", ""), default=None)
-            previous = newest if newest and newest.get("state") == "needs_input" else None
+            previous = (newest if newest and newest.get("state") == "needs_input"
+                        and newest.get("parent_revision_id") == revision_id else None)
             run = {"id": run_id, "cad_backend": backend, "project_id": identifier, "request_id": request_id,
                    "status_url": f"/api/projects/{identifier}/runs/{run_id}",
                    "message_input": message.strip(), "requested_revision_id": requested_parent,
@@ -305,8 +321,38 @@ class ProjectStore:
             run.update(state="working", phase="planning", updated_at=_now())
             _save(path, run)
             project = self.get(identifier)
-            history = [{"role": e["role"], "content": e["content"]} for e in project["messages"]]
             parent = next((r for r in project["revisions"] if r["id"] == run["parent_revision_id"]), None)
+            revision_by_id = {item["id"]: item for item in project["revisions"]}
+            allowed_run_ids = set()
+            ancestor = parent
+            seen_revisions = set()
+            lineage_unknown = False
+            while ancestor is not None and ancestor["id"] not in seen_revisions:
+                seen_revisions.add(ancestor["id"])
+                if not isinstance(ancestor.get("run_id"), str):
+                    lineage_unknown = True
+                else:
+                    allowed_run_ids.add(ancestor["run_id"])
+                ancestor = revision_by_id.get(ancestor.get("parent_id"))
+            pending_run_ids = list(allowed_run_ids)
+            if run.get("reply_to_run_id"):
+                pending_run_ids.append(run["reply_to_run_id"])
+            seen_runs = set()
+            while pending_run_ids:
+                prior_run_id = pending_run_ids.pop()
+                if prior_run_id in seen_runs:
+                    continue
+                seen_runs.add(prior_run_id)
+                allowed_run_ids.add(prior_run_id)
+                try:
+                    reply_run_id = self.run(identifier, prior_run_id).get("reply_to_run_id")
+                except FileNotFoundError:
+                    continue
+                if reply_run_id:
+                    pending_run_ids.append(reply_run_id)
+            history = [{"role": entry["role"], "content": entry["content"]}
+                       for entry in project["messages"]
+                       if lineage_unknown or not entry.get("run_id") or entry["run_id"] in allowed_run_ids]
         temp = folder / "revisions" / f".build-{run_id}"
         try:
             temp.mkdir(mode=0o700)
@@ -335,6 +381,18 @@ class ProjectStore:
             else:
                 worker = self._worker
 
+            preserved_context = {}
+            if parent is not None and isinstance(parent.get("design_brief"), str):
+                preserved_context["design_brief"] = parent["design_brief"]
+            if parent is not None and isinstance(parent.get("visual_review_sha256"), str):
+                preserved_context["visual_review_sha256"] = parent["visual_review_sha256"]
+            if preserved_context:
+                if parent_context is None:
+                    parent_context = worker.inspect(parent_model)
+                if not isinstance(parent_context, dict):
+                    raise ValueError("The parent model inspection is invalid")
+                parent_context = {**parent_context, **preserved_context}
+
             def progress(event: dict) -> None:
                 with self._lock(identifier):
                     current = self.run(identifier, run_id)
@@ -362,6 +420,19 @@ class ProjectStore:
                     raise ValueError("The CAD worker did not produce a model and mesh")
                 if model.stat().st_size > 32 * 1024 * 1024 or mesh.stat().st_size > 64 * 1024 * 1024:
                     raise ValueError("The generated model or mesh exceeds the size limit")
+                design_brief = result.get("design_brief")
+                if design_brief is not None and (not isinstance(design_brief, str) or not design_brief.strip() or len(design_brief) > 1000):
+                    raise ValueError("The design brief is invalid")
+                visual_review = temp / "visual-review.png"
+                visual_review_content = None
+                if visual_review.is_symlink() or visual_review.exists():
+                    if not visual_review.is_file():
+                        raise ValueError("The visual review image is invalid")
+                    with visual_review.open("rb") as stream:
+                        visual_review_content = stream.read(4 * 1024 * 1024 + 1)
+                    if (len(visual_review_content) > 4 * 1024 * 1024
+                            or not visual_review_content.startswith(b"\x89PNG\r\n\x1a\n")):
+                        raise ValueError("The visual review image is invalid")
                 program = result.get("program")
                 if not isinstance(program, str) or hashlib.sha256(program.encode()).hexdigest() != result.get("program_sha256"):
                     raise ValueError("The generated program did not match its digest")
@@ -392,6 +463,10 @@ class ProjectStore:
                             "features": features, "preview": preview, "preview_sha256": preview_digest,
                             "checks": report.get("checks", []), "changed_features": changed_features,
                             "created_at": _now()}
+                if design_brief is not None:
+                    revision["design_brief"] = design_brief
+                if visual_review_content is not None:
+                    revision["visual_review_sha256"] = hashlib.sha256(visual_review_content).hexdigest()
                 os.replace(temp, folder / "revisions" / revision_id)
             with self._lock(identifier):
                 run = self.run(identifier, run_id)
