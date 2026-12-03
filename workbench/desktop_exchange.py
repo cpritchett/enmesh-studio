@@ -101,24 +101,33 @@ class DesktopExchange:
                 pass
 
     def _purge(self, record):
-        with self._shared_session(record["id"]) as session:
-            for directory_name in ("incoming", "acknowledgements"):
-                child = os.open(directory_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                dir_fd=session)
-                try:
-                    for name in os.listdir(child):
-                        os.unlink(name, dir_fd=child)
-                finally:
-                    os.close(child)
-                os.rmdir(directory_name, dir_fd=session)
-            for name in ("source.FCStd", "request.json", "closed.json"):
-                try:
-                    os.unlink(name, dir_fd=session)
-                except FileNotFoundError:
-                    pass
+        try:
+            with self._shared_session(record["id"]) as session:
+                for directory_name in ("incoming", "acknowledgements"):
+                    try:
+                        child = os.open(directory_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                        dir_fd=session)
+                    except FileNotFoundError:
+                        continue
+                    try:
+                        for name in os.listdir(child):
+                            os.unlink(name, dir_fd=child)
+                    finally:
+                        os.close(child)
+                    os.rmdir(directory_name, dir_fd=session)
+                for name in ("source.FCStd", "request.json", "closed.json"):
+                    try:
+                        os.unlink(name, dir_fd=session)
+                    except FileNotFoundError:
+                        pass
+        except FileNotFoundError:
+            pass
         root = os.open(self.shared, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            os.rmdir(record["id"], dir_fd=root)
+            try:
+                os.rmdir(record["id"], dir_fd=root)
+            except FileNotFoundError:
+                pass
         finally:
             os.close(root)
         self._record_path(record["id"]).unlink()
@@ -310,13 +319,15 @@ class DesktopExchange:
         with self._shared_session(record["id"]) as session:
             incoming = os.open("incoming", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                                dir_fd=session)
-            acknowledgements = os.open("acknowledgements", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                       dir_fd=session)
             try:
-                self._process_files(record, incoming, acknowledgements)
+                acknowledgements = os.open("acknowledgements", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                           dir_fd=session)
+                try:
+                    self._process_files(record, incoming, acknowledgements)
+                finally:
+                    os.close(acknowledgements)
             finally:
                 os.close(incoming)
-                os.close(acknowledgements)
 
     def _process_files(self, record: dict, incoming: int, acknowledgements: int):
         for name in sorted(os.listdir(incoming)):

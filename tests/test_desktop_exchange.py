@@ -2,13 +2,16 @@
 
 import hashlib
 import json
+import os
+import shutil
 import tempfile
 import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
-from workbench.desktop_exchange import DesktopExchange
+from workbench.desktop_exchange import DesktopExchange, RETENTION_SECONDS
 from workbench.projects import ProjectBusyError, ProjectRequestConflictError
 
 
@@ -160,3 +163,48 @@ class DesktopExchangeTests(unittest.TestCase):
         time.sleep(0.6)
         self.assertEqual(self.projects.calls, [])
         self.assertEqual(len(list(outside.iterdir())), 1)
+
+    def test_missing_acknowledgements_releases_incoming_descriptor(self):
+        opened = self.exchange.open("project", self.projects.parent, "maker")
+        self.exchange.close()
+        (self.directory / opened["id"] / "acknowledgements").rmdir()
+        record = self.exchange._session(opened["id"])
+        open_file = os.open
+        incoming_descriptor = []
+
+        def capture_open(path, *args, **kwargs):
+            descriptor = open_file(path, *args, **kwargs)
+            if path == "incoming":
+                incoming_descriptor.append(descriptor)
+            return descriptor
+
+        with patch("workbench.desktop_exchange.os.open", side_effect=capture_open):
+            with self.assertRaises(FileNotFoundError):
+                self.exchange._process(record)
+        self.assertEqual(len(incoming_descriptor), 1)
+        with self.assertRaises(OSError):
+            os.fstat(incoming_descriptor[0])
+
+    def test_retention_cleanup_retries_after_partial_or_missing_session(self):
+        opened = self.exchange.open("project", self.projects.parent, "maker")
+        self.exchange.close()
+        record_path = self.exchange._record_path(opened["id"])
+        record = json.loads(record_path.read_text())
+        record["created_at"] = time.time() - RETENTION_SECONDS - 1
+        record_path.write_text(json.dumps(record))
+        (self.directory / opened["id"] / "incoming").rmdir()
+        resumed = DesktopExchange(self.projects, self.directory)
+        self.addCleanup(resumed.close)
+        self.assertFalse(record_path.exists())
+        self.assertFalse((self.directory / opened["id"]).exists())
+
+        replacement = resumed.open("project", self.projects.parent, "maker")
+        resumed.close()
+        replacement_path = resumed._record_path(replacement["id"])
+        record = json.loads(replacement_path.read_text())
+        record["created_at"] = time.time() - RETENTION_SECONDS - 1
+        replacement_path.write_text(json.dumps(record))
+        shutil.rmtree(self.directory / replacement["id"])
+        restarted = DesktopExchange(self.projects, self.directory)
+        self.addCleanup(restarted.close)
+        self.assertFalse(replacement_path.exists())
