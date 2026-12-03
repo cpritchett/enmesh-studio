@@ -130,6 +130,59 @@ Path(__file__).with_name('results.json').write_text(json.dumps(results))
                 self.assertAlmostEqual(results[str(folder / f"loft_{plane}.FCStd")]["bbox"][axis], 15)
                 self.assertAlmostEqual(results[str(folder / f"polygon_loft_{plane}.FCStd")]["bbox"][axis], 12)
 
+    def test_joint_probe_reports_overlap_and_one_closest_pair(self):
+        freecad_python = Path(os.environ.get("FREECAD_PYTHON", MAC_FREECAD / "bin/python"))
+        freecad_lib = Path(os.environ.get("FREECAD_LIB", MAC_FREECAD / "lib"))
+        if not freecad_python.is_file() or not freecad_lib.is_dir():
+            self.skipTest("The FreeCAD Python runtime is unavailable")
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join((
+            str(ROOT), str(freecad_lib), str(freecad_lib.parent / "Mod")))}
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            script = folder / "joints.py"
+            script.write_text(
+                "import FreeCAD as App, Part, Sketcher, PartDesign, math, json\n"
+                + MODELING_PRELUDE
+                + """
+from pathlib import Path
+from workbench.cad_worker.audit import passive_reopen_guard
+folder = Path(__file__).parent
+doc = App.newDocument('Joints')
+for name, x, radius in [('Fixed', 0, 5), ('Overlap', 7, 4), ('Tangent', 9, 4), ('Gap', 12, 4)]:
+    sphere = doc.addObject('Part::Sphere', name)
+    sphere.Radius = radius
+    sphere.Placement.Base = App.Vector(x, 0, 0)
+doc.recompute()
+path = folder / 'joints.FCStd'
+doc.saveAs(str(path))
+App.closeDocument(doc.Name)
+with passive_reopen_guard():
+    doc = App.openDocument(str(path))
+fixed = doc.getObject('Fixed')
+results = {'overlap': require_joint(fixed, doc.getObject('Overlap'))}
+for name in ('Tangent', 'Gap'):
+    try:
+        require_joint(fixed, doc.getObject(name))
+        raise AssertionError('The disconnected joint was accepted')
+    except ValueError as error:
+        results[name] = str(error)
+(folder / 'joints.json').write_text(json.dumps(results))
+App.closeDocument(doc.Name)
+""", encoding="utf-8")
+            result = subprocess.run([str(freecad_python), str(script)], env=env,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            screen_fcstd((folder / "joints.FCStd").read_bytes())
+            observed = json.loads((folder / "joints.json").read_text())
+            self.assertGreater(observed["overlap"], 0)
+            self.assertIn("Joint Fixed to Tangent", observed["Tangent"])
+            self.assertIn("gap 0.000 mm", observed["Tangent"])
+            self.assertIn("Joint Fixed to Gap", observed["Gap"])
+            self.assertIn("gap 3.000 mm", observed["Gap"])
+            for name in ("Tangent", "Gap"):
+                self.assertEqual(observed[name].count("("), 2)
+                self.assertLess(len(observed[name]), 200)
+
 
 if __name__ == "__main__":
     unittest.main()

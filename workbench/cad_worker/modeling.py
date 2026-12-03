@@ -139,4 +139,31 @@ def extrude_polygon(name, plane, points, depth_mm, offset_mm=0):
     if pad.Shape.isNull() or len(pad.Shape.Solids) != 1 or not pad.Shape.isValid():
         raise ValueError("The polygon extrusion did not form one valid solid")
     return body
+
+
+def require_joint(fixed, attachment):
+    """Require measured volume overlap for one suspected contact.
+
+    The probe reads the recomputed shapes. It does not move or fuse either one.
+    A tangent contact has zero overlap and fails like a separated contact.
+    """
+    doc.recompute()
+    fixed_shape, attachment_shape = fixed.Shape, attachment.Shape
+    fixed_name = str(fixed.Name)[:48]
+    attachment_name = str(attachment.Name)[:48]
+    if fixed_shape.isNull() or attachment_shape.isNull():
+        raise ValueError("Joint " + fixed_name + " to " + attachment_name + " has an empty shape")
+    overlap = fixed_shape.common(attachment_shape)
+    if not overlap.isNull() and overlap.Volume > 1e-6:
+        return overlap.Volume
+    gap, pairs, _ = fixed_shape.distToShape(attachment_shape)
+    if not math.isfinite(gap) or not pairs:
+        raise ValueError("Joint " + fixed_name + " to " + attachment_name + " has no measurable contact")
+    fixed_point, attachment_point = pairs[0]
+    fixed_xyz = "({:.2f}, {:.2f}, {:.2f})".format(fixed_point.x, fixed_point.y, fixed_point.z)
+    attachment_xyz = "({:.2f}, {:.2f}, {:.2f})".format(
+        attachment_point.x, attachment_point.y, attachment_point.z)
+    raise ValueError("Joint " + fixed_name + " to " + attachment_name
+                     + " has no volume overlap; gap {:.3f} mm; closest ".format(gap)
+                     + fixed_name + " " + fixed_xyz + ", " + attachment_name + " " + attachment_xyz)
 '''

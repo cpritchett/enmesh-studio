@@ -177,7 +177,7 @@ class NativeAdviserTests(unittest.TestCase):
     @patch("workbench.adviser._recognize", return_value="Stepped block")
     @patch("workbench.adviser._provider_json")
     def test_review_sends_rendered_images_and_brief_without_program_or_profile(self, provider, recognize):
-        provider.return_value = {"passed": True, "observation": "The stepped profile is visible."}
+        provider.return_value = {"passed": True, "repair": "none", "observation": "The stepped profile is visible."}
         context = {"request": "Raise the top", "conversation": [], "parent_brief": "Stepped block",
                    "selected_parent": {"program": "private-source"}, "profile": "private-profile"}
         _review_geometry(context, "Taller stepped block", b"new image", b"old image", 45)
@@ -218,6 +218,20 @@ class NativeAdviserTests(unittest.TestCase):
         self.assertEqual(decide.call_args.args[0]["form_direction"], "Use a second legible outline.")
         self.assertEqual(decide.call_args.kwargs["views"], [("Rejected candidate", b"first")])
         self.assertEqual((self.output / "visual-review.png").read_bytes(), b"revised")
+
+    @patch("workbench.adviser._native_decision")
+    def test_local_visual_repair_replays_the_good_geometry_and_measurements(self, decide):
+        base = {"kind": "edit", "design_brief": "Bracket", "message": "A bracket",
+                "program": "base = doc.addObject('Part::Box','Base')", "checks": [self.check]}
+        change = "doc.getObject('Base').Height = 7"
+        decide.side_effect = [base, {**base, "program": change, "checks": []}]
+        self.review.side_effect = [{"passed": False, "repair": "local", "observation": "Tip too short."},
+                                   {"passed": True, "repair": "none", "observation": "Correct profile."}]
+        worker = FakeWorker()
+        result = self.run_it(worker)
+        self.assertEqual(result["program"], base["program"] + "\n" + change)
+        self.assertEqual(worker.calls[1][2], [self.check])
+        self.assertEqual(decide.call_args.args[0]["working_draft"]["program"], base["program"])
 
     @patch("workbench.adviser._native_decision")
     def test_rejected_visual_design_never_returns_a_ready_revision(self, decide):
