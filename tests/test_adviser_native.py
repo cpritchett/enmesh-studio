@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from workbench.adviser import AdviserError, _editable_report_error, _native_decision, _previous_draft, _recognize, _review_geometry, run_design
+from workbench.adviser import AdviserError, _editable_report_error, _native_decision, _previous_draft, _recognize, _review_geometry, _worker_program, run_design
 
 
 class FakeWorker:
@@ -49,7 +49,7 @@ class NativeAdviserTests(unittest.TestCase):
         assess = patch("workbench.adviser._review_geometry", return_value={"passed": True, "observation": "Clear outline."})
         self.review = assess.start()
         self.addCleanup(assess.stop)
-        direction = patch("workbench.adviser._brief_for_planner", return_value="Preserve the stepped shape.")
+        direction = patch("workbench.adviser._brief_for_planner", return_value=("Preserve the stepped shape.", "Use a second legible outline."))
         self.direct = direction.start()
         self.addCleanup(direction.stop)
         self.temp = tempfile.TemporaryDirectory()
@@ -109,7 +109,7 @@ class NativeAdviserTests(unittest.TestCase):
         self.assertEqual(len(worker.calls), 3)
         self.assertFalse((self.output / "model.FCStd").exists())
         self.assertIn("Last failure category: CAD build", result["message"])
-        self.assertIn("retry with one change", result["message"])
+        self.assertIn("retry the same brief", result["message"])
         self.assertNotIn("doc.recompute()", json.dumps(result))
 
     @patch("workbench.adviser._native_decision")
@@ -160,6 +160,15 @@ class NativeAdviserTests(unittest.TestCase):
         self.assertIn("parent preview changed", result["message"])
         decide.assert_not_called()
 
+    def test_worker_program_keeps_the_editable_helpers_with_the_source(self):
+        simple = "doc.recompute()"
+        self.assertEqual(_worker_program(simple), simple)
+        original = "part = loft_round('Stem','XY',[(0,0,0,2),(10,0,0,4)])"
+        expanded = _worker_program(original)
+        self.assertIn("def loft_round(", expanded)
+        self.assertTrue(expanded.endswith(original))
+        self.assertEqual(_worker_program(expanded), expanded)
+
     def test_private_repair_points_to_the_failing_statement(self):
         draft = _previous_draft("mount = 4\nprint(mounnt)", "NameError (generated line 2): name 'mounnt' is not defined")
         self.assertEqual(draft["similar_assignments"], ["mount"])
@@ -195,7 +204,7 @@ class NativeAdviserTests(unittest.TestCase):
         self.assertFalse((self.output / "visual-review.png").exists())
 
     @patch("workbench.adviser._native_decision")
-    def test_visual_repair_uses_same_parent_and_only_publishes_accepted_sheet(self, decide):
+    def test_new_design_tries_an_alternative_and_only_publishes_accepted_sheet(self, decide):
         action = {"kind": "edit", "design_brief": "Forked bracket", "message": "A bracket",
                   "program": "doc.recompute()", "checks": []}
         decide.return_value = action
@@ -206,6 +215,8 @@ class NativeAdviserTests(unittest.TestCase):
         self.assertEqual(result["design_brief"], "Forked bracket")
         self.assertEqual(result["diagnostics"][0]["category"], "visual review")
         self.assertEqual(decide.call_args.args[0]["worker_feedback"]["error"], "The fork tips merge.")
+        self.assertEqual(decide.call_args.args[0]["form_direction"], "Use a second legible outline.")
+        self.assertEqual(decide.call_args.kwargs["views"], [("Rejected candidate", b"first")])
         self.assertEqual((self.output / "visual-review.png").read_bytes(), b"revised")
 
     @patch("workbench.adviser._native_decision")

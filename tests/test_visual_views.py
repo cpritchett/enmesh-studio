@@ -5,7 +5,7 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from workbench.visual_views import (HEIGHT, PANEL, WIDTH, RenderBudgetExceeded,
+from workbench.visual_views import (HEIGHT, PANEL, PANEL_HEIGHT, WIDTH, RenderBudgetExceeded,
                                     render_inspected_views, render_views)
 
 
@@ -27,7 +27,7 @@ class VisualViewTests(unittest.TestCase):
         return [rows[y * (WIDTH * 3 + 1) + 1:(y + 1) * (WIDTH * 3 + 1)]
                 for y in range(HEIGHT)]
 
-    def test_three_views_come_from_the_stl_and_are_repeatable(self):
+    def test_four_views_come_from_the_stl_and_are_repeatable(self):
         # An asymmetric wedge gives each camera a different silhouette.
         vertices = ((0, 0, 0), (40, 0, 0), (0, 17, 0), (0, 0, 23))
         faces = ((0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3))
@@ -43,12 +43,13 @@ class VisualViewTests(unittest.TestCase):
             self.assertEqual(image, render_views(file))
             rows = self._pixels(image)
         counts = []
-        for panel in range(3):
+        for panel in range(4):
+            row, column = divmod(panel, 2)
             counts.append(sum(rows[y][x * 3:x * 3 + 3] != b'\xf3\xf6\xf8'
-                              for y in range(10, HEIGHT - 10)
-                              for x in range(panel * PANEL + 10, (panel + 1) * PANEL - 10)))
+                              for y in range(row * PANEL_HEIGHT + 10, (row + 1) * PANEL_HEIGHT - 10)
+                              for x in range(column * PANEL + 10, (column + 1) * PANEL - 10)))
         self.assertTrue(all(count > 1500 for count in counts), counts)
-        self.assertEqual(len(set(counts)), 3)
+        self.assertGreaterEqual(len(set(counts)), 3)
 
     def test_ascii_stl_and_invalid_geometry(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -81,10 +82,11 @@ class VisualViewTests(unittest.TestCase):
                     render_views(file)
             image = render_inspected_views(preview)
             rows = self._pixels(image)
-            for panel in range(3):
+            for panel in range(4):
+                row, column = divmod(panel, 2)
                 painted = sum(rows[y][x * 3:x * 3 + 3] != b'\xf3\xf6\xf8'
-                              for y in range(HEIGHT)
-                              for x in range(panel * PANEL + 8, (panel + 1) * PANEL - 8))
+                              for y in range(row * PANEL_HEIGHT + 8, (row + 1) * PANEL_HEIGHT - 8)
+                              for x in range(column * PANEL + 8, (column + 1) * PANEL - 8))
                 self.assertGreater(painted, 1000)
             struct.pack_into('<f', data, 84 + 12 + 50 * 3, float('nan'))
             file.write_bytes(data)

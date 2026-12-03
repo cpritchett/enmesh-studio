@@ -8,9 +8,10 @@ from pathlib import Path
 MAX_STL_BYTES = 32 * 1024 * 1024
 MAX_FACETS = 120_000
 MAX_RASTER_PIXELS = 24_000_000
-WIDTH = 960
-HEIGHT = 360
-PANEL = WIDTH // 3
+WIDTH = 800
+HEIGHT = 680
+PANEL = WIDTH // 2
+PANEL_HEIGHT = HEIGHT // 2
 
 
 class RenderBudgetExceeded(ValueError):
@@ -88,6 +89,8 @@ def _png(rgb):
 
 
 def _render_panel(rgb, triangles, bounds, index, view, pixel_budget):
+    column = index % 2
+    row = index // 2
     toward = _unit(view)
     right = _unit(_cross((0, 0, 1), toward))
     up = _cross(toward, right)
@@ -99,10 +102,10 @@ def _render_panel(rgb, triangles, bounds, index, view, pixel_budget):
     extent_y = max(_dot(corner, up) for corner in corners) - min(_dot(corner, up) for corner in corners)
     if min(extent_x, extent_y) < 0 or max(extent_x, extent_y) <= 0:
         raise ValueError('The model has no visible extent.')
-    scale = min(270 / max(extent_x, 1e-9), 276 / max(extent_y, 1e-9))
-    ox = index * PANEL + PANEL / 2
-    oy = HEIGHT / 2 + 10
-    zbuffer = [-math.inf] * (PANEL * HEIGHT)
+    scale = min(348 / max(extent_x, 1e-9), 278 / max(extent_y, 1e-9))
+    ox = column * PANEL + PANEL / 2
+    oy = row * PANEL_HEIGHT + PANEL_HEIGHT / 2 + 8
+    zbuffer = [-math.inf] * (PANEL * PANEL_HEIGHT)
     light = _unit(tuple(toward[i] - 0.60 * right[i] + 1.10 * up[i] for i in range(3)))
     for triangle in triangles:
         vertices = []
@@ -115,10 +118,10 @@ def _render_panel(rgb, triangles, bounds, index, view, pixel_budget):
         area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
         if abs(area) < 1e-9:
             continue
-        left = max(index * PANEL + 3, int(math.floor(min(ax, bx, cx))))
-        right_edge = min((index + 1) * PANEL - 4, int(math.ceil(max(ax, bx, cx))))
-        top = max(3, int(math.floor(min(ay, by, cy))))
-        bottom = min(HEIGHT - 4, int(math.ceil(max(ay, by, cy))))
+        left = max(column * PANEL + 3, int(math.floor(min(ax, bx, cx))))
+        right_edge = min((column + 1) * PANEL - 4, int(math.ceil(max(ax, bx, cx))))
+        top = max(row * PANEL_HEIGHT + 3, int(math.floor(min(ay, by, cy))))
+        bottom = min((row + 1) * PANEL_HEIGHT - 4, int(math.ceil(max(ay, by, cy))))
         if left > right_edge or top > bottom:
             continue
         pixel_budget[0] -= (right_edge - left + 1) * (bottom - top + 1)
@@ -138,7 +141,7 @@ def _render_panel(rgb, triangles, bounds, index, view, pixel_budget):
                 if min(wa, wb, wc) < -1e-6:
                     continue
                 depth = wa * az + wb * bz + wc * cz
-                place = y * PANEL + x - index * PANEL
+                place = (y - row * PANEL_HEIGHT) * PANEL + x - column * PANEL
                 if depth > zbuffer[place]:
                     zbuffer[place] = depth
                     offset = (y * WIDTH + x) * 3
@@ -153,17 +156,21 @@ def _render(triangles):
               for axis in range(3)]
     rgb = bytearray((243, 246, 248) * (WIDTH * HEIGHT))
     pixel_budget = [MAX_RASTER_PIXELS]
-    for index, view in enumerate(((0, -1, 0), (-1, 0, 0), (-1, -1, 0.7))):
+    for index, view in enumerate(((0, -1, 0), (-1, 0, 0),
+                                  (-1, -1, 0.7), (1, 1, 0.7))):
         _render_panel(rgb, triangles, bounds, index, view, pixel_budget)
     for y in range(HEIGHT):
-        for x in (PANEL, PANEL * 2):
-            offset = (y * WIDTH + x) * 3
-            rgb[offset:offset + 3] = b'\xd9\xe0\xe4'
+        offset = (y * WIDTH + PANEL) * 3
+        rgb[offset:offset + 3] = b'\xd9\xe0\xe4'
+    row_start = PANEL_HEIGHT * WIDTH * 3
+    for x in range(WIDTH):
+        offset = row_start + x * 3
+        rgb[offset:offset + 3] = b'\xd9\xe0\xe4'
     return _png(rgb)
 
 
 def render_views(stl_path):
-    """Return a three-view PNG from an STL. No source file or network is used."""
+    """Return a four-view PNG from an STL. No network is used."""
     path = Path(stl_path)
     if not path.is_file():
         raise ValueError('The model is missing for visual review.')
