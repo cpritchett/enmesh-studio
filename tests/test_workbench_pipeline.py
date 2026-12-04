@@ -51,7 +51,9 @@ class PipelineTests(unittest.TestCase):
 
     def test_complete_job_preserves_source_and_reports_executable_commands(self):
         original = self.source.read_bytes()
+        self.profile["provenance"] = {"catalog_version": "test-release"}
         result = self.run_pipeline()
+        self.assertEqual(result["profile"]["provenance"], self.profile["provenance"])
         self.assertEqual(original, self.source.read_bytes())
         self.assertEqual(result["status"], "review_ready")
         self.assertEqual(result["review"]["tools"], [{"tool": 0, "first_line": 2}])

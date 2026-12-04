@@ -167,22 +167,81 @@
       .title-row { grid-template-columns: 1fr; }
       #prepareSlice { justify-self: start; }
     }
-    #cadSettings { width: min(26rem, 90vw); padding: 22px; border: 1px solid #bdc9d4; border-radius: 12px; }
-    #cadSettings::backdrop { background: rgb(18 33 48 / 45%); }
-    #cadSettings form { float: right; }
-    #cadSettings select { width: 100%; }
+    #workspaceSettings { width: min(720px, calc(100vw - 24px)); max-height: min(86vh, 850px); padding: 0; border: 1px solid #bdc9d4; border-radius: 12px; overflow: auto; }
+    #workspaceSettings::backdrop { background: rgb(18 33 48 / 45%); }
+    .settings-inner { padding: 24px; }
+    .settings-heading, .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .settings-heading { margin-bottom: 15px; }
+    .settings-tabs { display: flex; gap: 18px; margin-bottom: 20px; border-bottom: 1px solid #d5dde8; }
+    .settings-tabs button { background: transparent; border: 0; border-bottom: 3px solid transparent; color: #536477; padding: 10px 1px; }
+    .settings-tabs button[aria-selected="true"] { color: #224a96; border-bottom-color: #365eaf; }
+    .settings-view h3 { margin: 0 0 6px; font-size: 19px; }
+    .settings-view > p { margin: 0 0 16px; }
+    .settings-row { border-top: 1px solid #dce4ee; padding: 14px 0; }
+    .settings-row p { margin: 4px 0 0; }
+    .settings-badge { color: #2953ac; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .settings-card { margin-top: 17px; padding: 18px; border: 1px solid #d5dde8; border-radius: 8px; }
+    .settings-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin: 16px 0; }
+    .settings-fields .field { margin: 0; min-width: 0; }
+    .settings-fields input:not([type="checkbox"]), .settings-fields select, #cadBackend { width: 100%; min-width: 0; padding: 9px 38px 9px 11px; }
+    .settings-fields input[type="text"], .settings-fields input[type="search"] { padding-right: 11px; }
+    .settings-fields input[type="file"] { padding: 8px; }
+    #profileSource { display: flex; flex-wrap: wrap; gap: 8px; margin: 13px 0; }
+    #profileSource button[aria-pressed="true"] { background: #e9eef9; border-color: #b8c8e9; color: #254c9e; }
+    #settingsStatus { color: #7c4914; min-height: 1.5em; margin-top: 12px; }
+    @media (max-width: 520px) {
+      .settings-inner { padding: 17px; }
+      .settings-fields { grid-template-columns: 1fr; }
+      .settings-row { align-items: flex-start; }
+    }
   </style>
 </head>
 <body class="access-pending">
 <a class="skip secondary" href="#main">Skip to content</a>
-<dialog id="cadSettings" aria-labelledby="settingsTitle">
-  <form method="dialog"><button class="secondary" aria-label="Close settings">Close</button></form>
-  <h2 id="settingsTitle">Workspace settings</h2>
-  <label for="cadBackend">FreeCAD connection</label>
-  <select id="cadBackend"><option value="local">Local FreeCAD worker</option><option value="hosted">Hosted FreeCAD over MCP</option></select>
-  <p id="cadHint" class="muted"></p>
-  <button type="button" id="saveBackend">Test and save</button>
-  <p id="cadStatus" role="status"></p>
+<dialog id="workspaceSettings" aria-labelledby="settingsTitle">
+  <div class="settings-inner">
+    <div class="settings-heading"><h2 id="settingsTitle">Workspace settings</h2><button type="button" id="closeSettings" class="secondary" aria-label="Close settings">Close</button></div>
+    <div class="settings-tabs" role="tablist" aria-label="Workspace settings">
+      <button type="button" id="profilesTab" role="tab" aria-controls="profilesSettings" aria-selected="true">Printer profiles</button>
+      <button type="button" id="cadTab" role="tab" aria-controls="cadSettings" aria-selected="false">CAD connection</button>
+    </div>
+    <section id="profilesSettings" class="settings-view" aria-labelledby="profilesTab">
+      <div class="settings-heading"><h3>Printer profiles</h3><button type="button" id="addProfile" class="primary">Add profile</button></div>
+      <p class="muted">Save the machine, process, and filament you use together.</p>
+      <div id="savedProfiles" aria-label="Saved printer profiles"></div>
+      <div class="settings-card hidden" id="profileEditor">
+        <h3>Add printer profile</h3>
+        <div id="profileSource"><button type="button" id="browseOrca" class="secondary" aria-pressed="true">Browse Orca presets</button><button type="button" id="importOrca" class="secondary" aria-pressed="false">Import my presets</button></div>
+        <form id="profileForm">
+          <div class="settings-fields">
+            <div class="field"><label for="newProfileName">Profile name</label><input type="text" id="newProfileName" required maxlength="80"></div>
+            <div class="field"><label for="profileBed">Build plate</label><span class="select-wrap"><select id="profileBed"><option value="">Machine default</option><option value="Textured PEI Plate">Textured PEI Plate</option><option value="Smooth PEI Plate">Smooth PEI Plate</option></select></span></div>
+          </div>
+          <div class="settings-fields" id="browseFields">
+            <div class="field"><label for="orcaMachine">Machine and nozzle</label><input type="search" id="orcaMachine" list="orcaMachines" autocomplete="off" placeholder="Search installed printers"><datalist id="orcaMachines"></datalist></div>
+            <div class="field"><label for="orcaProcess">Process</label><span class="select-wrap"><select id="orcaProcess" disabled></select></span></div>
+            <div class="field"><label for="orcaFilament">Filament</label><span class="select-wrap"><select id="orcaFilament" disabled></select></span></div>
+          </div>
+          <div class="settings-fields hidden" id="importFields">
+            <div class="field"><label for="importMachine">Machine JSON</label><input type="file" id="importMachine" accept=".json,application/json"></div>
+            <div class="field"><label for="importProcess">Process JSON</label><input type="file" id="importProcess" accept=".json,application/json"></div>
+            <div class="field"><label for="importFilament">Filament JSON</label><input type="file" id="importFilament" accept=".json,application/json"></div>
+          </div>
+          <p id="importHint" class="muted hidden">Upload a JSON preset to replace any selection above. If you import a new machine, upload its process and filament too.</p>
+          <label><input type="checkbox" id="defaultProfile"> Use for new slices</label>
+          <div class="actions"><button type="submit" id="saveProfile" class="primary">Save profile</button><button type="button" id="cancelProfile" class="secondary">Cancel</button></div>
+        </form>
+      </div>
+    </section>
+    <section id="cadSettings" class="settings-view hidden" aria-labelledby="cadTab">
+      <h3>FreeCAD connection</h3>
+      <div class="field"><label for="cadBackend">Connection for new revisions</label><span class="select-wrap"><select id="cadBackend"><option value="local">Local FreeCAD worker</option><option value="hosted">Hosted FreeCAD over MCP</option></select></span></div>
+      <p id="cadHint" class="muted"></p>
+      <button type="button" id="saveBackend" class="secondary">Test and save</button>
+      <p id="cadStatus" role="status"></p>
+    </section>
+    <p id="settingsStatus" role="status" aria-live="polite"></p>
+  </div>
 </dialog>
 <div class="shell">
   <header class="app-header">
@@ -236,7 +295,7 @@
       </section>
       <section class="card hidden" id="sliceSetup" aria-labelledby="sliceSetupHeading">
         <h2 id="sliceSetupHeading">Slice setup</h2>
-        <div class="cardbody"><div class="field"><label for="profile">Slicer profile</label><span class="select-wrap"><select id="profile" required></select></span></div><div class="actions"><button type="button" id="sliceRevision" class="primary maker-only" disabled>Slice revision</button><button type="button" id="backToDesign" class="secondary">Back to design</button></div></div>
+        <div class="cardbody"><div class="field"><label for="profile">Slicer profile</label><span class="select-wrap"><select id="profile" required></select></span></div><button type="button" id="manageSliceProfiles" class="secondary maker-only">Manage profiles</button><div class="actions"><button type="button" id="sliceRevision" class="primary maker-only" disabled>Slice revision</button><button type="button" id="backToDesign" class="secondary">Back to design</button></div></div>
       </section>
       <section class="card hidden" id="reviewCard" aria-labelledby="reviewHeading"><h2 id="reviewHeading">Job review</h2><div class="cardbody" id="reviewContent"><p class="muted">Select a saved job or slice a FreeCAD model.</p></div></section>
     </div>
@@ -1190,22 +1249,263 @@
     document.getElementById('assistantState').textContent = assistantConfigured ? `Ready · ${assistant.model || 'assistant'}` : (assistant.message || 'Assistant setup required');
     sendButton.disabled = watchingRun || !canMake || !assistantConfigured;
   }
-  const settingsDialog = document.getElementById('cadSettings');
+  const settingsDialog = document.getElementById('workspaceSettings');
+  const settingsStatus = document.getElementById('settingsStatus');
   const backendSelect = document.getElementById('cadBackend');
   const saveBackend = document.getElementById('saveBackend');
   const cadStatus = document.getElementById('cadStatus');
-  document.getElementById('openSettings').onclick = async () => {
-    cadStatus.textContent = '';
-    saveBackend.disabled = true;
-    settingsDialog.showModal();
+  const profileSelect = document.getElementById('profile');
+  let catalogMachines = [];
+  let catalogChoices = null;
+  let catalogMachine = '';
+  let catalogLookup = null;
+  let profileMode = 'browse';
+
+  function settingsView(view) {
+    document.getElementById('profilesSettings').classList.toggle('hidden', view !== 'profiles');
+    document.getElementById('cadSettings').classList.toggle('hidden', view !== 'cad');
+    document.getElementById('profilesTab').setAttribute('aria-selected', String(view === 'profiles'));
+    document.getElementById('cadTab').setAttribute('aria-selected', String(view === 'cad'));
+    settingsStatus.textContent = '';
+  }
+
+  function profileSource(mode) {
+    profileMode = mode;
+    document.getElementById('browseFields').classList.toggle('hidden', mode === 'import' && !catalogMachines.length);
+    document.getElementById('importFields').classList.toggle('hidden', mode !== 'import');
+    document.getElementById('importHint').classList.toggle('hidden', mode !== 'import');
+    document.getElementById('browseOrca').setAttribute('aria-pressed', String(mode === 'browse'));
+    document.getElementById('importOrca').setAttribute('aria-pressed', String(mode === 'import'));
+    settingsStatus.textContent = '';
+  }
+
+  function profileRow(profile, defaultId) {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const details = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = profile.name;
+    details.append(name);
+    if (profile.id === defaultId) {
+      const badge = document.createElement('span');
+      badge.className = 'settings-badge';
+      badge.textContent = ' · Default';
+      details.append(badge);
+    }
+    const origin = document.createElement('p');
+    origin.className = 'muted';
+    const selections = profile.selections;
+    origin.textContent = selections && typeof selections === 'object'
+      ? ['machine', 'process', 'filament'].map(key => selections[key] || 'Custom ' + key).join(' / ')
+      : profile.source === 'configured' || profile.source === 'legacy' ? 'Existing profile'
+      : profile.source === 'custom' ? 'Imported presets' : 'Orca presets';
+    details.append(origin);
+    row.append(details);
+    if (profile.id !== defaultId) {
+      const setDefault = document.createElement('button');
+      setDefault.type = 'button';
+      setDefault.className = 'secondary';
+      setDefault.textContent = 'Use by default';
+      setDefault.setAttribute('aria-label', 'Use ' + profile.name + ' by default');
+      setDefault.onclick = async () => {
+        setDefault.disabled = true;
+        settingsStatus.textContent = 'Saving default profile…';
+        try {
+          await request('/api/settings/profiles/default', {method: 'POST',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: profile.id})});
+          await loadProfiles();
+          settingsStatus.textContent = profile.name + ' is the default for new slices.';
+        } catch (error) {
+          settingsStatus.textContent = error.message;
+          setDefault.disabled = false;
+        }
+      };
+      row.append(setDefault);
+    }
+    return row;
+  }
+
+  async function loadProfiles(preferredId = '') {
+    const settings = await request('/api/settings/profiles');
+    const saved = document.getElementById('savedProfiles');
+    saved.replaceChildren();
+    profileSelect.replaceChildren();
+    for (const profile of settings.profiles) {
+      saved.append(profileRow(profile, settings.default_id));
+      profileSelect.add(new Option(profile.name, profile.id));
+    }
+    const selected = preferredId || profileSelect.dataset.selected || settings.default_id;
+    if (settings.profiles.some(profile => profile.id === selected)) profileSelect.value = selected;
+    else if (settings.default_id) profileSelect.value = settings.default_id;
+    profileSelect.dataset.selected = profileSelect.value;
+    document.getElementById('browseOrca').disabled = !settings.catalog_available;
+    if (!settings.catalog_available && profileMode === 'browse') profileSource('import');
+    sliceRevisionButton.disabled = !canMake || !activeSource || !profileSelect.value;
+  }
+
+  function selectOptions(select, names, preferred) {
+    select.replaceChildren();
+    for (const name of names) select.add(new Option(name, name));
+    select.disabled = names.length === 0;
+    if (names.includes(preferred)) select.value = preferred;
+  }
+
+  async function chooseMachine() {
+    const name = document.getElementById('orcaMachine').value;
+    if (name === catalogMachine && catalogChoices) return;
+    if (catalogLookup && catalogLookup.name === name) return catalogLookup.promise;
+    const process = document.getElementById('orcaProcess');
+    const filament = document.getElementById('orcaFilament');
+    catalogChoices = null;
+    catalogMachine = '';
+    selectOptions(process, [], '');
+    selectOptions(filament, [], '');
+    if (!catalogMachines.includes(name)) {
+      settingsStatus.textContent = name ? 'Choose a machine from the installed Orca list.' : '';
+      return;
+    }
+    settingsStatus.textContent = 'Loading compatible presets…';
     try {
+      const lookup = {name, promise: request('/api/settings/presets?machine=' + encodeURIComponent(name))};
+      catalogLookup = lookup;
+      const choices = await lookup.promise;
+      if (name !== document.getElementById('orcaMachine').value) return;
+      selectOptions(process, choices.processes, choices.default_process);
+      selectOptions(filament, choices.filaments, choices.default_filament);
+      catalogChoices = choices;
+      catalogMachine = name;
+      settingsStatus.textContent = '';
+    } catch (error) { settingsStatus.textContent = error.message; }
+    finally { if (catalogLookup?.name === name) catalogLookup = null; }
+  }
+
+  async function loadCatalog() {
+    const machineInput = document.getElementById('orcaMachine');
+    machineInput.disabled = true;
+    settingsStatus.textContent = 'Loading installed Orca presets…';
+    try {
+      const catalog = await request('/api/settings/presets');
+      catalogMachines = catalog.machines;
+      const names = document.getElementById('orcaMachines');
+      names.replaceChildren();
+      for (const name of catalogMachines) names.append(new Option(name, name));
+      if (!catalogMachines.length) {
+        document.getElementById('browseOrca').disabled = true;
+        profileSource('import');
+      } else {
+        machineInput.disabled = false;
+        if (catalogMachines.includes(machineInput.value)) await chooseMachine();
+        else settingsStatus.textContent = '';
+      }
+    } catch (error) {
+      catalogMachines = [];
+      document.getElementById('browseOrca').disabled = true;
+      profileSource('import');
+      settingsStatus.textContent = error.message;
+    }
+  }
+
+  async function importPreset(inputId) {
+    const file = document.getElementById(inputId).files[0];
+    if (!file) return null;
+    if (file.size > 128 * 1024) throw new Error('Each preset must be smaller than 128 KiB.');
+    let preset;
+    try { preset = JSON.parse(await file.text()); }
+    catch (_) { throw new Error(file.name + ' is not valid JSON.'); }
+    if (!preset || typeof preset !== 'object' || Array.isArray(preset)) {
+      throw new Error(file.name + ' must contain a preset object.');
+    }
+    return preset;
+  }
+
+  document.getElementById('profilesTab').onclick = () => settingsView('profiles');
+  document.getElementById('cadTab').onclick = () => settingsView('cad');
+  document.getElementById('closeSettings').onclick = () => settingsDialog.close();
+  document.getElementById('browseOrca').onclick = () => profileSource('browse');
+  document.getElementById('importOrca').onclick = () => profileSource('import');
+  document.getElementById('orcaMachine').onchange = chooseMachine;
+  document.getElementById('orcaMachine').oninput = () => {
+    catalogChoices = null;
+    catalogMachine = '';
+    selectOptions(document.getElementById('orcaProcess'), [], '');
+    selectOptions(document.getElementById('orcaFilament'), [], '');
+    settingsStatus.textContent = '';
+  };
+  document.getElementById('addProfile').onclick = async () => {
+    const editor = document.getElementById('profileEditor');
+    editor.classList.remove('hidden');
+    document.getElementById('profileForm').reset();
+    catalogChoices = null;
+    catalogMachine = '';
+    catalogLookup = null;
+    selectOptions(document.getElementById('orcaProcess'), [], '');
+    selectOptions(document.getElementById('orcaFilament'), [], '');
+    profileSource(document.getElementById('browseOrca').disabled ? 'import' : 'browse');
+    document.getElementById('newProfileName').focus();
+    if (!document.getElementById('browseOrca').disabled && !catalogMachines.length) await loadCatalog();
+  };
+  document.getElementById('cancelProfile').onclick = () => {
+    document.getElementById('profileEditor').classList.add('hidden');
+    settingsStatus.textContent = '';
+  };
+  document.getElementById('profileForm').onsubmit = async event => {
+    event.preventDefault();
+    const saveProfile = document.getElementById('saveProfile');
+    saveProfile.disabled = true;
+    settingsStatus.textContent = 'Saving profile…';
+    try {
+      let machine, process, filament;
+      if (profileMode === 'browse') {
+        machine = document.getElementById('orcaMachine').value;
+        process = document.getElementById('orcaProcess').value;
+        filament = document.getElementById('orcaFilament').value;
+        if (machine !== catalogMachine || !catalogChoices ||
+            !catalogChoices.processes.includes(process) || !catalogChoices.filaments.includes(filament)) {
+          throw new Error('Choose a machine and its compatible process and filament.');
+        }
+      } else {
+        const imported = await Promise.all([
+          importPreset('importMachine'), importPreset('importProcess'), importPreset('importFilament')]);
+        machine = imported[0] || catalogMachine;
+        process = imported[1] || document.getElementById('orcaProcess').value;
+        filament = imported[2] || document.getElementById('orcaFilament').value;
+        if (!machine || !process || !filament) {
+          throw new Error('Choose installed presets or upload machine, process, and filament JSON files.');
+        }
+        if (imported[0] && !catalogMachines.includes(imported[0].name) &&
+            imported[0].inherits !== catalogMachine && (!imported[1] || !imported[2])) {
+          throw new Error('Choose its installed parent machine or upload process and filament JSON files.');
+        }
+      }
+      const body = {name: document.getElementById('newProfileName').value.trim(),
+        machine, process, filament, bed_type: document.getElementById('profileBed').value,
+        default: document.getElementById('defaultProfile').checked};
+      const saved = await request('/api/settings/profiles', {method: 'POST',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      await loadProfiles(saved.id);
+      document.getElementById('profileEditor').classList.add('hidden');
+      settingsStatus.textContent = body.name + ' saved. It is selected for this slice.';
+    } catch (error) { settingsStatus.textContent = error.message; }
+    finally { saveProfile.disabled = false; }
+  };
+  profileSelect.onchange = () => { profileSelect.dataset.selected = profileSelect.value; };
+  document.getElementById('manageSliceProfiles').onclick = () => {
+    settingsView('profiles');
+    settingsDialog.showModal();
+  };
+  document.getElementById('openSettings').onclick = async () => {
+    settingsView('profiles');
+    settingsDialog.showModal();
+    saveBackend.disabled = true;
+    try {
+      await loadProfiles();
       const settings = await request('/api/settings/cad');
       backendSelect.value = settings.backend;
       backendSelect.querySelector('[value="hosted"]').disabled = !settings.hosted_configured;
       document.getElementById('cadHint').textContent = settings.hosted_configured
         ? 'New operations use this workspace connection.' : 'Configure a hosted endpoint on the server to enable MCP.';
       saveBackend.disabled = false;
-    } catch (error) { cadStatus.textContent = error.message; }
+    } catch (error) { settingsStatus.textContent = error.message; }
   };
   saveBackend.onclick = async () => {
     saveBackend.disabled = true;
@@ -1241,14 +1541,11 @@
       return;
     }
     try {
-      const profiles = await request('/api/profiles');
-      const select = document.getElementById('profile');
-      select.replaceChildren();
-      for (const profile of profiles) {
-        const option = document.createElement('option');
-        option.value = profile.id;
-        option.textContent = profile.name;
-        select.append(option);
+      if (canMake) await loadProfiles();
+      else {
+        const profiles = await request('/api/profiles');
+        profileSelect.replaceChildren();
+        for (const profile of profiles) profileSelect.add(new Option(profile.name, profile.id));
       }
       await refresh();
     } catch (error) { noticeNode.textContent = error.message; }
