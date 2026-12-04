@@ -24,6 +24,7 @@ from .cad_worker import CadWorkerError
 from .desktop_exchange import DesktopExchange
 from .manyfold import Manyfold, ManyfoldError
 from .pipeline import PipelineError, export_stl, run_job
+from .profile_store import ProfileStore
 from .projects import CadSettings, ProjectBusyError, ProjectRequestConflictError, ProjectUnavailableError, ProjectStore
 
 APP_NAME = "Enmesh Studio"
@@ -77,7 +78,8 @@ def _load_profiles(path: Path) -> dict[str, dict]:
 
 
 class JobStore:
-    def __init__(self, data_dir: Path, profiles: dict[str, dict], freecad: str, orca: str):
+    def __init__(self, data_dir: Path, profiles: dict[str, dict], freecad: str, orca: str,
+                 catalog_root: Path | None = None, catalog_version: str = ""):
         self.data_dir = data_dir.expanduser().resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.data_dir.chmod(0o700)
@@ -89,6 +91,12 @@ class JobStore:
             raise RuntimeError("This job directory is already in use") from exc
         self.cad = CadSettings(self.data_dir)
         self.profiles = profiles
+        try:
+            self.profile_settings = ProfileStore(self.data_dir, self.profiles, catalog_root, catalog_version)
+        except Exception:
+            fcntl.flock(self._lock_file, fcntl.LOCK_UN)
+            self._lock_file.close()
+            raise
         self.freecad = freecad
         self.orca = orca
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="print-job")
@@ -153,8 +161,6 @@ class JobStore:
         return sorted(jobs, key=lambda item: item.get("created_at", ""), reverse=True)
 
     def create(self, file_name: str, source_bytes: bytes, profile_id: str, *, source_revision: dict | None = None, mesh_bytes: bytes | None = None) -> dict:
-        if profile_id not in self.profiles:
-            raise ValueError("Unknown profile")
         if (
             not isinstance(file_name, str)
             or len(file_name) > 255
@@ -167,28 +173,32 @@ class JobStore:
         if mesh_bytes is not None and (not mesh_bytes or len(mesh_bytes) > 64 * 1024 * 1024):
             raise ValueError("The inspected mesh is empty or too large")
         identifier = uuid.uuid4().hex
-        path = self.data_dir / identifier
-        path.mkdir(mode=0o700)
-        source = path / "source.FCStd"
-        try:
-            source.write_bytes(source_bytes)
-            if mesh_bytes is not None:
-                (path / "source.stl").write_bytes(mesh_bytes)
-            snapshot = self.profiles[profile_id].copy()
-            for key in ("machine", "process", "filament"):
-                destination = path / f"{key}.json"
-                shutil.copyfile(snapshot[key], destination)
-                snapshot[key] = str(destination)
-            _write_json(path / "profile.json", snapshot)
-        except OSError as exc:
-            shutil.rmtree(path)
-            raise ValueError("Could not save the model and profile snapshot") from exc
+        with self.profile_settings.lock:
+            if profile_id not in self.profiles:
+                raise ValueError("Unknown profile")
+            path = self.data_dir / identifier
+            path.mkdir(mode=0o700)
+            source = path / "source.FCStd"
+            try:
+                source.write_bytes(source_bytes)
+                if mesh_bytes is not None:
+                    (path / "source.stl").write_bytes(mesh_bytes)
+                snapshot = self.profiles[profile_id].copy()
+                for key in ("machine", "process", "filament"):
+                    destination = path / f"{key}.json"
+                    shutil.copyfile(snapshot[key], destination)
+                    snapshot[key] = str(destination)
+                _write_json(path / "profile.json", snapshot)
+                profile_name = self.profiles[profile_id]["name"]
+            except OSError as exc:
+                shutil.rmtree(path)
+                raise ValueError("Could not save the model and profile snapshot") from exc
         job = {
             "cad_backend": self.cad.selected(),
             "id": identifier,
             "source_name": Path(file_name).name,
             "profile_id": profile_id,
-            "profile_name": self.profiles[profile_id]["name"],
+            "profile_name": profile_name,
             "status": "queued",
             "created_at": _timestamp(),
             "updated_at": _timestamp(),
@@ -397,18 +407,18 @@ class LocalHandler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"error": message})
 
-    def _json_body(self) -> dict:
+    def _json_body(self, *, max_bytes: int = 32 * 1024) -> dict:
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             raise ValueError("Use a JSON request")
         try:
             size = int(self.headers.get("Content-Length", ""))
         except ValueError as exc:
             raise ValueError("JSON request length is required") from exc
-        if size < 2 or size > 32 * 1024:
-            raise ValueError("JSON request must be between 2 bytes and 32 KiB")
+        if size < 2 or size > max_bytes:
+            raise ValueError(f"JSON request must be between 2 bytes and {max_bytes // 1024} KiB")
         try:
             value = json.loads(self.rfile.read(size))
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise ValueError("Invalid JSON request") from exc
         if not isinstance(value, dict):
             raise ValueError("JSON request must be an object")
@@ -463,7 +473,23 @@ class LocalHandler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 self._error(404, "Desktop edit session not found")
         elif path == "/api/profiles":
-            self._json(200, [{"id": p["id"], "name": p["name"]} for p in self.server.store.profiles.values()])
+            self._json(200, [{"id": p["id"], "name": p["name"]}
+                             for p in self.server.store.profile_settings.list()["profiles"]])
+        elif path == "/api/settings/profiles":
+            if self._require_role(maker=True):
+                self._json(200, self.server.store.profile_settings.list())
+        elif path == "/api/settings/presets":
+            if not self._require_role(maker=True):
+                return
+            try:
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if params and (set(params) != {"machine"} or len(params["machine"]) != 1):
+                    raise ValueError("Choose one machine preset")
+                result = (self.server.store.profile_settings.choices(params["machine"][0])
+                          if params else self.server.store.profile_settings.machines())
+                self._json(200, result)
+            except ValueError as exc:
+                self._error(400, str(exc))
         elif path == "/api/jobs":
             self._json(200, self.server.store.list())
         elif path == "/api/settings/cad":
@@ -632,6 +658,23 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._error(400, str(exc))
             except CadWorkerError as exc:
                 self._error(422, str(exc))
+        elif path == "/api/settings/profiles":
+            try:
+                self._json(201, self.server.store.profile_settings.save(self._json_body(max_bytes=512 * 1024)))
+            except ValueError as exc:
+                self._error(400, str(exc))
+            except OSError:
+                self._error(503, "The profile could not be saved")
+        elif path == "/api/settings/profiles/default":
+            try:
+                request = self._json_body()
+                if set(request) != {"id"} or not isinstance(request["id"], str):
+                    raise ValueError("Choose a profile ID")
+                self._json(200, self.server.store.profile_settings.set_default(request["id"]))
+            except ValueError as exc:
+                self._error(400, str(exc))
+            except OSError:
+                self._error(503, "The default profile could not be saved")
         elif path == "/api/projects":
             try:
                 request = self._json_body()
@@ -777,12 +820,13 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._error(409, str(exc))
 
 
-def serve(profiles_path: Path, data_dir: Path, freecad: str, orca: str, port: int = 8765, *,
-          listen="127.0.0.1", public_origin=None, trusted_proxy=None) -> None:
+def serve(profiles_path: Path | None, data_dir: Path, freecad: str, orca: str, port: int = 8765, *,
+          listen="127.0.0.1", public_origin=None, trusted_proxy=None,
+          catalog_root: Path | None = None, catalog_version: str = "") -> None:
     if port < 0 or port > 65535:
         raise ValueError("Port must be between 0 and 65535")
-    profiles = _load_profiles(profiles_path)
-    store = JobStore(data_dir, profiles, freecad, orca)
+    profiles = _load_profiles(profiles_path) if profiles_path is not None else {}
+    store = JobStore(data_dir, profiles, freecad, orca, catalog_root, catalog_version)
     server = LocalServer((listen, port), store, public_origin=public_origin, trusted_proxy=trusted_proxy)
     print(f"{APP_NAME} listening on http://{listen}:{server.server_port}/", flush=True)
     try:

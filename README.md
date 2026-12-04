@@ -6,9 +6,9 @@ Enmesh Studio builds on [the original Hermes workflow](https://github.com/Permis
 
 ## Current workflow
 
-1. Set up the [isolated CAD worker](docs/cad-worker.md). Install OrcaSlicer and prepare its machine, process, and filament presets.
-2. Add a named profile that points to those three preset files. The profile describes slicing inputs. It contains no printer address or credential.
-3. Start the local server and open it in a browser.
+1. Set up the [isolated CAD worker](docs/cad-worker.md). Install OrcaSlicer on the server.
+2. Set up the [local Orca catalog](#orca-preset-catalog) or prepare your own Orca presets.
+3. Start the server. Open **Settings** and choose **Printer profiles** to save a slicing profile.
 4. Choose **Describe a part** to build a model with the assistant. Choose **Import a model** to select an existing single-solid FreeCAD document.
 5. Review the selected revision or imported file. For an import, choose **Preview model** to inspect the geometry and dimensions.
 6. Choose **Prepare slice** for the model in view. Select a slicer profile, start the slice, and review the result. Open **Jobs** to revisit an earlier slice.
@@ -19,14 +19,14 @@ A profile is a small record for one set of slicer inputs. Keep the installed Orc
 
 - Python 3.11 or later. Install `requirements-oidc.txt` for OIDC sign-in.
 - A Linux container runtime and a local CAD supervisor for design, import, and mesh export. See the [worker setup](docs/cad-worker.md).
-- An installed OrcaSlicer command with machine, process, and filament preset files.
+- An installed OrcaSlicer command. Supply a matching JSON catalog, exported presets, or existing named profiles.
 - A local browser.
 
 FreeCAD and OrcaSlicer are separate programs with their own licenses. This repository does not distribute their binaries or stock presets. Review the terms that apply to your installation and distribution. [FreeCAD license](https://github.com/FreeCAD/FreeCAD/blob/main/LICENSE) · [OrcaSlicer license and web-service note](https://github.com/OrcaSlicer/OrcaSlicer#license)
 
 ## Configure and start
 
-Create a JSON file with one or more local preset references. Each entry points to complete machine, process and filament settings in JSON format. Use absolute paths. If a preset inherits settings, resolve the parent chain before use. Some Orca installations ship binary preset caches. For those versions, use matching preset sources from the Orca release or your own resolved settings. Keep these files outside the public checkout. [Orca preset catalog](https://github.com/OrcaSlicer/OrcaSlicer/tree/v2.5.3/resources/profiles)
+Existing installations can keep their `--profiles` file. Each entry names three complete settings files with absolute paths. Enmesh keeps these entries available alongside profiles saved in Settings. New installations can omit this file.
 
 Use a trusted document containing one finished solid. The exporter skips intermediate features in a Part Design body and rejects ambiguous multiple solids.
 
@@ -61,6 +61,28 @@ Set `--listen` to its private listening address, `--public-origin` to the browse
 Configure the proxy to preserve the browser Host and Origin headers.
 If OIDC is disabled, the proxy must authenticate every user before it forwards a request. Enmesh grants the maker role to every accepted request in that mode. The trusted proxy address alone does not authenticate a user.
 The `/health` endpoint returns a status for monitoring.
+
+## Orca preset catalog
+
+Use the JSON catalog from the same release as the installed slicer. Point `--catalog-root` at its `resources/profiles` directory. Set `--catalog-version` to its release tag or commit. Services can set `STUDIO_ORCA_CATALOG_ROOT` and `STUDIO_ORCA_CATALOG_VERSION` instead.
+
+Some Orca packages install compiled `.opc` files. For those packages, install the matching JSON catalog in a separate directory. For example, these commands retrieve the preset JSON and upstream notices for Orca 2.5.3. Replace the tag when using another version.
+
+```bash
+git clone --depth 1 --branch v2.5.3 --filter=blob:none --no-checkout \
+  https://github.com/OrcaSlicer/OrcaSlicer.git orca-catalog
+git -C orca-catalog sparse-checkout set --no-cone \
+  '/resources/profiles/**/*.json' '/resources/profiles/*.json' '/LICENSE.txt' '/README.md'
+git -C orca-catalog checkout --detach v2.5.3
+export STUDIO_ORCA_CATALOG_ROOT="$PWD/orca-catalog/resources/profiles"
+export STUDIO_ORCA_CATALOG_VERSION=v2.5.3
+```
+
+Start Enmesh with the catalog mounted read-only if it runs in a container. The browser reads the local catalog and works offline.
+
+In **Settings → Printer profiles**, choose **Add profile**. Browse for a machine and nozzle, select a process and filament, and save the combination. Choose a default to preselect it for new slices. Makers manage profiles for the workspace. Viewers can review completed jobs.
+
+To use your own settings, import Orca JSON presets for the machine, process, or filament. You can pair a custom process with a catalog machine and filament. An inherited preset needs its parent in the local catalog. With no catalog, import three complete standalone presets. Keep the Enmesh data directory in your backup. It contains saved profiles and each job's settings snapshot.
 
 ## Edit a revision in the FreeCAD desktop
 

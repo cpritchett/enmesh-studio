@@ -256,6 +256,8 @@ def run_job(
             },
             "review": evidence,
         }
+        if "provenance" in profile:
+            report["profile"]["provenance"] = profile["provenance"]
         draft = work / "review.json"
         draft.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         shutil.copy2(generated, work / "output.gcode")
