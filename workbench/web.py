@@ -24,7 +24,7 @@ from .cad_worker import CadWorkerError
 from .desktop_exchange import DesktopExchange
 from .manyfold import Manyfold, ManyfoldError
 from .pipeline import PipelineError, export_stl, run_job
-from .printbuddy import Printbuddy, PrintbuddyError
+from .printbuddy import Printbuddy, PrintbuddyError, PrintbuddyPending
 from .profile_store import ProfileStore
 from .projects import CadSettings, ProjectBusyError, ProjectRequestConflictError, ProjectUnavailableError, ProjectStore
 
@@ -157,6 +157,7 @@ class JobStore:
                     saved = json.loads(receipt.read_text(encoding="utf-8"))
                     if (saved.get("origin") == self.printbuddy_origin
                             and saved.get("sha256") == job.get("review", {}).get("artifact", {}).get("sha256")
+                            and saved.get("pending") is not True
                             and isinstance(saved.get("id"), int) and saved["id"] > 0):
                         job["printbuddy"] = {"id": saved["id"],
                             "url": f"{self.printbuddy_public_origin}/gcode-viewer?library_file={saved['id']}"}
@@ -657,12 +658,16 @@ class LocalHandler(BaseHTTPRequestHandler):
             digest = hashlib.sha256(content).hexdigest()
             if digest != expected.get("sha256") or len(content) != expected.get("size"):
                 raise ValueError("The G-code no longer matches its review.")
-            if receipt.exists():
+            pending = receipt.exists()
+            if pending:
                 saved = json.loads(receipt.read_text(encoding="utf-8"))
                 if saved.get("origin") != self.server.printbuddy.origin or saved.get("sha256") != digest:
                     raise ValueError("The Printbuddy destination or reviewed G-code changed.")
                 if saved.get("id"):
-                    return self.server.printbuddy.verify(saved["id"], digest, len(content))
+                    result = self.server.printbuddy.verify(saved["id"], digest, len(content))
+                    _write_json(receipt, {**result, "origin": self.server.printbuddy.origin,
+                                          "sha256": digest})
+                    return result
             source_stem = Path(job.get("source_name", "model.FCStd")).stem
             safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "-", source_stem).strip("-_")[:48] or "model"
             filename = f"enmesh-{safe_stem}-{identifier}.gcode"
@@ -670,6 +675,10 @@ class LocalHandler(BaseHTTPRequestHandler):
                 filename, content, digest,
                 lambda: _write_json(receipt, {"origin": self.server.printbuddy.origin,
                                               "sha256": digest, "pending": True}),
+                lambda file_id: _write_json(receipt, {"origin": self.server.printbuddy.origin,
+                                                     "sha256": digest, "id": file_id, "pending": True}),
+                lambda: receipt.unlink(missing_ok=True),
+                reconcile_only=pending,
             )
             _write_json(receipt, {**result, "origin": self.server.printbuddy.origin, "sha256": digest})
             return result
@@ -788,6 +797,8 @@ class LocalHandler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 self._error(404, "Job or G-code not found")
             except ValueError as exc:
+                self._error(409, str(exc))
+            except PrintbuddyPending as exc:
                 self._error(409, str(exc))
             except PrintbuddyError as exc:
                 self._error(502, str(exc))

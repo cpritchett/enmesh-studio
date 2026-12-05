@@ -137,9 +137,11 @@ class WebMilestoneTests(unittest.TestCase):
         self.store.printbuddy_origin = origin
         self.store.printbuddy_public_origin = origin
         self.server.printbuddy = Mock(origin=origin)
-        def save(filename, data, sha, mark_pending):
+        def save(filename, data, sha, mark_pending, mark_uploaded, mark_rejected, *, reconcile_only):
             self.assertEqual((filename, data, sha), (f"enmesh-Fit-coupon-{identifier}.gcode", content, digest))
+            self.assertFalse(reconcile_only)
             mark_pending()
+            mark_uploaded(42)
             return result
         self.server.printbuddy.save.side_effect = save
         self.server.printbuddy.verify.return_value = result
@@ -159,6 +161,29 @@ class WebMilestoneTests(unittest.TestCase):
         self.server.printbuddy.verify.assert_called_once_with(42, digest, len(content))
         (folder / "output.gcode").write_bytes(b"changed")
         self.assertEqual(self.request("POST", route, body=b"{}", headers=maker)[0], 409)
+
+    def test_printbuddy_pending_id_is_verified_before_it_appears_in_job(self):
+        identifier = "c" * 32
+        folder = self.store.data_dir / identifier
+        folder.mkdir()
+        content = b"G1 X1\n"
+        digest = hashlib.sha256(content).hexdigest()
+        (folder / "output.gcode").write_bytes(content)
+        (folder / "job.json").write_text(json.dumps({"id": identifier, "status": "ready",
+            "review": {"artifact": {"size": len(content), "sha256": digest}}}))
+        origin = "http://127.0.0.1:18080"
+        self.store.printbuddy_origin = origin
+        self.store.printbuddy_public_origin = origin
+        (folder / "printbuddy.json").write_text(json.dumps({"origin": origin, "sha256": digest,
+            "id": 19, "pending": True}))
+        self.server.printbuddy = Mock(origin=origin)
+        result = {"id": 19, "url": origin + "/gcode-viewer?library_file=19"}
+        self.server.printbuddy.verify.return_value = result
+        self.assertNotIn("printbuddy", self.request("GET", f"/api/jobs/{identifier}")[1])
+        self.assertEqual(self.request("POST", f"/api/jobs/{identifier}/printbuddy", body=b"{}",
+                                      headers={"Content-Type": "application/json"}), (200, result))
+        self.assertEqual(self.request("GET", f"/api/jobs/{identifier}")[1]["printbuddy"], result)
+        self.server.printbuddy.save.assert_not_called()
 
     def test_printbuddy_save_rejects_pending_job(self):
         identifier = "b" * 32

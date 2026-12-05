@@ -14,6 +14,14 @@ class PrintbuddyError(RuntimeError):
     pass
 
 
+class PrintbuddyPending(PrintbuddyError):
+    pass
+
+
+class PrintbuddyRejected(PrintbuddyError):
+    pass
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, message, headers, new_url):
         return None
@@ -58,6 +66,8 @@ class Printbuddy:
                 return body
         except HTTPError as exc:
             exc.close()
+            if 400 <= exc.code < 500:
+                raise PrintbuddyRejected(f"Printbuddy returned HTTP {exc.code}.") from None
             raise PrintbuddyError(f"Printbuddy returned HTTP {exc.code}.") from None
         except (OSError, URLError):
             raise PrintbuddyError("Printbuddy did not respond.") from None
@@ -88,7 +98,8 @@ class Printbuddy:
             raise PrintbuddyError("The saved Printbuddy file ID is invalid.")
         return self._verified(file_id, digest, size)
 
-    def save(self, filename: str, content: bytes, digest: str, mark_pending) -> dict:
+    def save(self, filename: str, content: bytes, digest: str, mark_pending,
+             mark_uploaded, mark_rejected, *, reconcile_only: bool = False) -> dict:
         if not re.fullmatch(r"enmesh-[A-Za-z0-9_-]{1,48}-[0-9a-f]{32}\.gcode", filename):
             raise PrintbuddyError("The G-code filename is invalid.")
         if not content or hashlib.sha256(content).hexdigest() != digest:
@@ -96,16 +107,24 @@ class Printbuddy:
         existing = self._existing(digest, filename, len(content))
         if existing is not None:
             return {"id": existing, "url": f"{self.public_origin}/gcode-viewer?library_file={existing}"}
+        if reconcile_only:
+            raise PrintbuddyPending("Printbuddy has not shown the earlier upload yet. Check its library before retrying.")
         boundary = "enmesh" + uuid.uuid4().hex
         body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n"
                 "Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
         mark_pending()
         try:
-            uploaded = json.loads(self._request("POST", "/api/v1/library/files", data=body,
-                                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}))
+            response = self._request("POST", "/api/v1/library/files", data=body,
+                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        except PrintbuddyRejected:
+            mark_rejected()
+            raise
+        try:
+            uploaded = json.loads(response)
         except (ValueError, TypeError):
             raise PrintbuddyError("Printbuddy returned an invalid upload receipt.") from None
         file_id = uploaded.get("id") if isinstance(uploaded, dict) else None
         if not isinstance(file_id, int) or file_id <= 0 or uploaded.get("filename") != filename:
             raise PrintbuddyError("Printbuddy returned an invalid upload receipt.")
+        mark_uploaded(file_id)
         return self._verified(file_id, digest, len(content))
