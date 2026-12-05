@@ -24,6 +24,7 @@ from .cad_worker import CadWorkerError
 from .desktop_exchange import DesktopExchange
 from .manyfold import Manyfold, ManyfoldError
 from .pipeline import PipelineError, export_stl, run_job
+from .printbuddy import Printbuddy, PrintbuddyError
 from .profile_store import ProfileStore
 from .projects import CadSettings, ProjectBusyError, ProjectRequestConflictError, ProjectUnavailableError, ProjectStore
 
@@ -101,6 +102,8 @@ class JobStore:
         self.orca = orca
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="print-job")
         self.lock = threading.RLock()
+        self.printbuddy_origin = None
+        self.printbuddy_public_origin = None
         self._recover()
 
     def close(self) -> None:
@@ -144,10 +147,20 @@ class JobStore:
         return path
 
     def get(self, identifier: str) -> dict:
-        path = self.job_path(identifier) / "job.json"
+        directory = self.job_path(identifier)
+        path = directory / "job.json"
         with self.lock:
             try:
-                return json.loads(path.read_text(encoding="utf-8"))
+                job = json.loads(path.read_text(encoding="utf-8"))
+                receipt = directory / "printbuddy.json"
+                if receipt.is_file() and self.printbuddy_origin and job.get("status") == "ready":
+                    saved = json.loads(receipt.read_text(encoding="utf-8"))
+                    if (saved.get("origin") == self.printbuddy_origin
+                            and saved.get("sha256") == job.get("review", {}).get("artifact", {}).get("sha256")
+                            and isinstance(saved.get("id"), int) and saved["id"] > 0):
+                        job["printbuddy"] = {"id": saved["id"],
+                            "url": f"{self.printbuddy_public_origin}/gcode-viewer?library_file={saved['id']}"}
+                return job
             except (OSError, json.JSONDecodeError) as exc:
                 raise FileNotFoundError("Job record not found") from exc
 
@@ -300,6 +313,15 @@ class LocalServer(ThreadingHTTPServer):
         if bool(manyfold_origin) != bool(manyfold_token):
             raise ValueError("Manyfold needs both its origin and token file.")
         self.manyfold = Manyfold(manyfold_origin, manyfold_token) if manyfold_origin and manyfold_token else None
+        printbuddy_origin = os.environ.get("STUDIO_PRINTBUDDY_ORIGIN")
+        printbuddy_public = os.environ.get("STUDIO_PRINTBUDDY_PUBLIC_ORIGIN")
+        printbuddy_token = os.environ.get("STUDIO_PRINTBUDDY_TOKEN_FILE")
+        if any((printbuddy_origin, printbuddy_public, printbuddy_token)) and not (printbuddy_origin and printbuddy_public):
+            raise ValueError("Printbuddy needs an API origin and browser origin.")
+        self.printbuddy = (Printbuddy(printbuddy_origin, printbuddy_public, printbuddy_token)
+                           if printbuddy_origin and printbuddy_public else None)
+        store.printbuddy_origin = self.printbuddy.origin if self.printbuddy else None
+        store.printbuddy_public_origin = self.printbuddy.public_origin if self.printbuddy else None
         desktop_dir = os.environ.get("ENMESH_DESKTOP_EXCHANGE")
         self.desktop_url = os.environ.get("ENMESH_DESKTOP_URL")
         self.desktop_subject = os.environ.get("ENMESH_DESKTOP_SUBJECT")
@@ -462,6 +484,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                 session["desktop"] = self.server.desktop_url
             if self.server.manyfold is not None:
                 session["manyfold"] = True
+            if self.server.printbuddy is not None:
+                session["printbuddy"] = True
             self._json(200, session)
         elif re.fullmatch(r"/api/desktop-sessions/[0-9a-f]{32}", path):
             owner = self._desktop_owner()
@@ -616,6 +640,40 @@ class LocalHandler(BaseHTTPRequestHandler):
             _write_json(receipt, result)
             return result
 
+    def _save_printbuddy(self, identifier: str) -> dict:
+        job = self.server.store.get(identifier)
+        if job["status"] != "ready":
+            raise ValueError("The slice is not ready for Printbuddy.")
+        path = self.server.store.job_path(identifier)
+        artifact = path / "output.gcode"
+        receipt = path / "printbuddy.json"
+        expected = job.get("review", {}).get("artifact", {})
+        with (path / "printbuddy.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("This slice is already being saved to Printbuddy.") from None
+            content = artifact.read_bytes()
+            digest = hashlib.sha256(content).hexdigest()
+            if digest != expected.get("sha256") or len(content) != expected.get("size"):
+                raise ValueError("The G-code no longer matches its review.")
+            if receipt.exists():
+                saved = json.loads(receipt.read_text(encoding="utf-8"))
+                if saved.get("origin") != self.server.printbuddy.origin or saved.get("sha256") != digest:
+                    raise ValueError("The Printbuddy destination or reviewed G-code changed.")
+                if saved.get("id"):
+                    return self.server.printbuddy.verify(saved["id"], digest, len(content))
+            source_stem = Path(job.get("source_name", "model.FCStd")).stem
+            safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "-", source_stem).strip("-_")[:48] or "model"
+            filename = f"enmesh-{safe_stem}-{identifier}.gcode"
+            result = self.server.printbuddy.save(
+                filename, content, digest,
+                lambda: _write_json(receipt, {"origin": self.server.printbuddy.origin,
+                                              "sha256": digest, "pending": True}),
+            )
+            _write_json(receipt, {**result, "origin": self.server.printbuddy.origin, "sha256": digest})
+            return result
+
     def do_POST(self) -> None:
         self.connection.settimeout(20)
         if not self._allowed():
@@ -719,6 +777,20 @@ class LocalHandler(BaseHTTPRequestHandler):
                 self._error(502, str(exc))
             except PipelineError:
                 self._error(422, "FreeCAD could not export this revision for Manyfold.")
+        elif re.fullmatch(r"/api/jobs/[0-9a-f]{32}/printbuddy", path):
+            if self.server.printbuddy is None:
+                self._error(404, "Printbuddy is not configured")
+                return
+            try:
+                if self._json_body():
+                    raise ValueError("Save a slice with an empty JSON object")
+                self._json(200, self._save_printbuddy(path.split("/")[3]))
+            except FileNotFoundError:
+                self._error(404, "Job or G-code not found")
+            except ValueError as exc:
+                self._error(409, str(exc))
+            except PrintbuddyError as exc:
+                self._error(502, str(exc))
         elif re.fullmatch(r"/api/projects/[0-9a-f]{32}/runs", path):
             identifier = path.split("/")[3]
             try:
