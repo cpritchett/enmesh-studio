@@ -32,6 +32,7 @@ with sync_playwright() as playwright:
     page.on('pageerror', lambda error: failures.append(str(error)))
     runs = {}
     calls = []
+    library_calls = []
     slice_calls = []
     slice_status = 'queued'
     session_role = ['maker']
@@ -57,13 +58,21 @@ with sync_playwright() as playwright:
                       'source_revision': {'revision_id': 'changed'},
                       'review': {'source': {'sha256': 'b' * 64},
                                  'artifact': {'sha256': 'c' * 64, 'size': 100}, 'review': {}}}
-        data = {'session': {'role': session_role[0], 'oidc': True, 'desktop': 'https://desktop.example'},
+        data = {'session': {'role': session_role[0], 'oidc': True, 'desktop': 'https://desktop.example', 'printbuddy': True},
                 'profiles': [{'id': 'sample', 'name': 'Sample profile'},
                              {'id': 'long', 'name': 'A long profile name for narrow screens'}],
                 'assistant': {'configured': True}, 'projects': [{'id': key, 'name': key} for key in projects],
                 'jobs': ([slice_job] if slice_calls else []) +
                         [{'id': 'old-job', 'source_name': 'Previous job', 'status': 'ready',
                           'profile_name': 'Sample profile', 'created_at': '2026-01-01T00:00:00Z', 'review': {}}]}
+        if path == 'jobs/new-job/printbuddy':
+            assert route.request.method == 'POST'
+            library_calls.append(path)
+            if len(library_calls) % 2:
+                route.fulfill(status=502, json={'error': 'Library unavailable'})
+            else:
+                route.fulfill(json={'id': 42, 'url': 'https://library.example/gcode-viewer?library_file=42'})
+            return
         if path == 'settings/profiles':
             if route.request.method == 'POST':
                 item = route.request.post_data_json
@@ -311,8 +320,16 @@ with sync_playwright() as playwright:
             expect(workspace.get_by_text(message, exact=True)).to_be_visible()
             if slice_status != 'ready':
                 expect(download).to_be_hidden()
+                expect(screen.get_by_role('button', name='Save to Printbuddy')).to_be_hidden()
         expect(workspace).not_to_contain_text('Slice queued.')
         expect(download).to_have_attribute('href', '/api/jobs/new-job/gcode')
+        save = screen.get_by_role('button', name='Save to Printbuddy')
+        save.click()
+        expect(screen.get_by_role('alert')).to_have_text('Library unavailable')
+        save.click()
+        expect(screen.get_by_role('link', name='Open in Printbuddy')).to_have_attribute(
+            'href', 'https://library.example/gcode-viewer?library_file=42')
+        expect(save).to_be_hidden()
         screen.locator('#viewAngle').select_option('front')
         assert screen.locator('#reviewCard').is_visible()
         assert screen.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')

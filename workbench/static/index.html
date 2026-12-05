@@ -328,6 +328,8 @@
   const saveManyfold = document.getElementById('saveManyfold');
   const manyfoldModel = document.getElementById('manyfoldModel');
   let manyfoldConfigured = false;
+  let printbuddyConfigured = false;
+  const printbuddySaves = new Map();
   const downloadModel = document.getElementById('downloadModel');
   const signOut = document.getElementById('signOut');
   const prepareSlice = document.getElementById('prepareSlice');
@@ -1067,6 +1069,44 @@
       if (epoch === sourceEpoch) sliceRevisionButton.disabled = !canMake || !activeSource || !document.getElementById('profile').value;
     }
   };
+  function printbuddyAction(actions, job) {
+    if (!printbuddyConfigured || !canMake) return;
+    const state = printbuddySaves.get(job.id);
+    const saved = job.printbuddy || state?.saved;
+    if (saved) {
+      const link = document.createElement('a');
+      link.className = 'secondary';
+      link.textContent = 'Open in Printbuddy';
+      link.href = saved.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      actions.append(link);
+      return;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    button.textContent = state?.pending ? 'Saving to Printbuddy…' : 'Save to Printbuddy';
+    button.disabled = Boolean(state?.pending);
+    actions.append(button);
+    if (state?.error) {
+      const message = paragraph(actions, state.error, 'finding');
+      message.setAttribute('role', 'alert');
+    }
+    button.onclick = async () => {
+      printbuddySaves.set(job.id, {pending: true});
+      button.disabled = true;
+      button.textContent = 'Saving to Printbuddy…';
+      try {
+        const saved = await request('/api/jobs/' + job.id + '/printbuddy', {method: 'POST',
+          headers: {'Content-Type': 'application/json'}, body: '{}'});
+        printbuddySaves.set(job.id, {saved});
+      } catch (error) {
+        printbuddySaves.set(job.id, {error: error.message});
+      }
+      if (selectedJob === job.id) renderJob(job);
+    };
+  }
   function renderJob(job) {
     selectedJob = job.id;
     if (sliceSetup) sliceSetup.classList.add('hidden');
@@ -1120,6 +1160,7 @@
       download.textContent = 'Download G-code';
       download.href = '/api/jobs/' + job.id + '/gcode';
       actions.append(download);
+      printbuddyAction(actions, job);
       reviewNode.append(actions);
       const artifact = review.artifact || {};
       line(evidenceNode, 'G-code SHA-256', artifact.sha256);
@@ -1528,6 +1569,7 @@
         try { desktopEdit = JSON.parse(sessionStorage.getItem(editStorageKey)); } catch (_) {}
       }
       manyfoldConfigured = session.manyfold === true;
+      printbuddyConfigured = session.printbuddy === true;
       saveManyfold.classList.toggle('hidden', !canMake || !manyfoldConfigured);
       document.getElementById('sessionRole').textContent = canMake ? 'Maker access' : 'Viewer access';
       document.querySelectorAll('.maker-only').forEach(node => node.classList.toggle('hidden', !canMake));

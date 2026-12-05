@@ -34,11 +34,14 @@ The browser hides maker controls for viewers. The server enforces the same acces
 
 The Model Context Protocol (MCP) lets an external assistant call application tools. The web UI can ship before this integration. Once the browser workflow works, expose the same model and job operations through a separately enabled server. An external client can create or revise a model, request its preview, submit a selected revision for slicing, and read the review. Reuse the application's validation, revision IDs and job records. Test that a browser user can open and continue a revision created by an MCP client. Any future printer-control tools need their own permissions and hardware qualification.
 
+## Printbuddy library handoff
+
+A maker can save a ready slice from Job review. Enmesh verifies the G-code against its job report and checks the file it reads back from Printbuddy. After verification, the job links to the library file in Printbuddy’s G-code viewer. Starting a print is a separate operator action.
+
 ## Other planned integrations
 
 - Support plate-aware review of pre-sliced jobs, part selection and material assignments.
 - Add printer observations through protocol adapters. Attach optional controllers and material feeds to an instance when the protocol exposes them. Keep declared hardware separate from observed hardware.
-- Allow an owner to stage the reviewed file in a configured Printbuddy library. Record the returned library ID.
 - For a qualified direct printer connection, transfer the selected artifact, verify it on the destination, and ask separately before starting.
 
 These capabilities need their own implementation and acceptance tests. A successful offline slice does not qualify a transfer, print start, or material change.

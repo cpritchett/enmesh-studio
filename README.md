@@ -126,7 +126,7 @@ python3 -m unittest discover -s tests
 
 The report identifies the source file, selected profile, generated artifact, and file hashes. It shows tool choices and relevant settings found in the generated G-code. Review the output against your actual printer and material before printing. A complete slice shows that FreeCAD and OrcaSlicer produced a file. The report does not establish physical printer behavior.
 
-A failed export or slice remains visible in its job record. Retry a transient failure with the saved source and preset snapshots. For a changed model or preset, submit a new job. The first milestone stops at a downloadable reviewed file. Future printer and material integrations will use separate hardware tests.
+A failed export or slice remains visible in its job record. Retry a transient failure with the saved source and preset snapshots. For a changed model or preset, submit a new job. The reviewed file is available for download or transfer to a configured Printbuddy library.
 
 ## Design a part with the assistant
 
@@ -166,3 +166,27 @@ lost after model creation starts, check the destination library before you
 retry. This prevents a second model when the first save already succeeded.
 
 [Manyfold API sources](https://github.com/manyfold3d/manyfold/tree/v0.154.4/spec/requests/api/v0)
+
+### Save a slice to Printbuddy
+
+Set `STUDIO_PRINTBUDDY_ORIGIN` to the Printbuddy API server’s origin. Set
+`STUDIO_PRINTBUDDY_PUBLIC_ORIGIN` to the origin that users open in their
+browsers. Use the same value for both if one address serves both purposes.
+Use HTTPS for a network installation. Local testing supports HTTP on loopback.
+
+If Printbuddy requires authentication, set `STUDIO_PRINTBUDDY_TOKEN_FILE` to a
+restricted file containing an API key with library read and upload access.
+The server reads the key. Users sign in to Printbuddy with their own accounts
+to view saved files.
+
+In a ready job, choose **Save to Printbuddy**. Enmesh reads back the saved
+G-code and compares its SHA-256 checksum with the job report. Once they
+match, choose **Open in Printbuddy** to review the file. You can return to
+the link from job history. Queueing and printing are separate actions.
+
+If an upload loses its reply, check the Printbuddy library and choose
+**Save to Printbuddy** again. Enmesh looks for the same file and verifies its
+contents before it shows the link. If the upload is still unconfirmed, the
+job stays available for download.
+
+[Printbuddy library API](https://github.com/vmhomelab/printbuddy/blob/26f4a0a41d12b634ee67258e48f76c1b79f7d6f5/backend/app/api/routes/library.py)
