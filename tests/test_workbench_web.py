@@ -123,6 +123,78 @@ class WebMilestoneTests(unittest.TestCase):
                                  (200, {"url": url}))
         self.server.manyfold.save.assert_called_once()
 
+    def test_printbuddy_save_requires_maker_and_keeps_verified_receipt(self):
+        identifier = "a" * 32
+        folder = self.store.data_dir / identifier
+        folder.mkdir()
+        content = b"; G-code\nG1 X1\n"
+        digest = hashlib.sha256(content).hexdigest()
+        (folder / "output.gcode").write_bytes(content)
+        (folder / "job.json").write_text(json.dumps({"id": identifier, "status": "ready", "source_name": "Fit coupon.FCStd",
+            "review": {"artifact": {"size": len(content), "sha256": digest}}}))
+        origin = "http://127.0.0.1:18080"
+        result = {"id": 42, "url": origin + "/gcode-viewer?library_file=42"}
+        self.store.printbuddy_origin = origin
+        self.store.printbuddy_public_origin = origin
+        self.server.printbuddy = Mock(origin=origin)
+        def save(filename, data, sha, mark_pending, mark_uploaded, mark_rejected, *, reconcile_only):
+            self.assertEqual((filename, data, sha), (f"enmesh-Fit-coupon-{identifier}.gcode", content, digest))
+            self.assertFalse(reconcile_only)
+            mark_pending()
+            mark_uploaded(42)
+            return result
+        self.server.printbuddy.save.side_effect = save
+        self.server.printbuddy.verify.return_value = result
+        self.server.auth = Mock()
+        self.server.auth.role.side_effect = lambda value: {"viewer": "viewer", "maker": "maker"}.get(value)
+        route = f"/api/jobs/{identifier}/printbuddy"
+        data = {"Content-Type": "application/json"}
+        self.assertEqual(self.request("POST", route, body=b"{}", headers=data)[0], 401)
+        viewer = {**data, "Cookie": "__Host-enmesh-session=viewer"}
+        self.assertEqual(self.request("POST", route, body=b"{}", headers=viewer)[0], 403)
+        maker = {**data, "Cookie": "__Host-enmesh-session=maker"}
+        self.assertEqual(self.request("GET", "/api/session", headers=maker)[1]["printbuddy"], True)
+        self.assertEqual(self.request("POST", route, body=b"{}", headers=maker), (200, result))
+        self.assertEqual(self.request("GET", f"/api/jobs/{identifier}", headers=maker)[1]["printbuddy"], result)
+        self.assertEqual(self.request("POST", route, body=b"{}", headers=maker), (200, result))
+        self.server.printbuddy.save.assert_called_once()
+        self.server.printbuddy.verify.assert_called_once_with(42, digest, len(content))
+        (folder / "output.gcode").write_bytes(b"changed")
+        self.assertEqual(self.request("POST", route, body=b"{}", headers=maker)[0], 409)
+
+    def test_printbuddy_pending_id_is_verified_before_it_appears_in_job(self):
+        identifier = "c" * 32
+        folder = self.store.data_dir / identifier
+        folder.mkdir()
+        content = b"G1 X1\n"
+        digest = hashlib.sha256(content).hexdigest()
+        (folder / "output.gcode").write_bytes(content)
+        (folder / "job.json").write_text(json.dumps({"id": identifier, "status": "ready",
+            "review": {"artifact": {"size": len(content), "sha256": digest}}}))
+        origin = "http://127.0.0.1:18080"
+        self.store.printbuddy_origin = origin
+        self.store.printbuddy_public_origin = origin
+        (folder / "printbuddy.json").write_text(json.dumps({"origin": origin, "sha256": digest,
+            "id": 19, "pending": True}))
+        self.server.printbuddy = Mock(origin=origin)
+        result = {"id": 19, "url": origin + "/gcode-viewer?library_file=19"}
+        self.server.printbuddy.verify.return_value = result
+        self.assertNotIn("printbuddy", self.request("GET", f"/api/jobs/{identifier}")[1])
+        self.assertEqual(self.request("POST", f"/api/jobs/{identifier}/printbuddy", body=b"{}",
+                                      headers={"Content-Type": "application/json"}), (200, result))
+        self.assertEqual(self.request("GET", f"/api/jobs/{identifier}")[1]["printbuddy"], result)
+        self.server.printbuddy.save.assert_not_called()
+
+    def test_printbuddy_save_rejects_pending_job(self):
+        identifier = "b" * 32
+        folder = self.store.data_dir / identifier
+        folder.mkdir()
+        (folder / "job.json").write_text(json.dumps({"id": identifier, "status": "processing"}))
+        self.server.printbuddy = Mock(origin="http://127.0.0.1:18080")
+        self.assertEqual(self.request("POST", f"/api/jobs/{identifier}/printbuddy", body=b"{}",
+                                      headers={"Content-Type": "application/json"})[0], 409)
+        self.server.printbuddy.save.assert_not_called()
+
     def test_failed_job_can_retry_with_original_profile(self):
         attempts = [RuntimeError("temporary failure"), {"status": "review_ready", "review": {}}]
         def fake_run(job_dir, source, profile, *, freecad, orca, inspected_mesh, expected_mesh_sha256):
